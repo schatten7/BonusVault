@@ -1652,7 +1652,11 @@
       const thumbStr = bvFormatBytes(st.allProfilesThumbBytes || st.thumbBytes || 0);
       const count = Number(st.allProfilesTotalCount || st.totalCount || 0);
       const trashN = Number(st.mediaTrashCount || 0);
-      info.textContent = `${count} screenshot preview${count === 1 ? "" : "s"} (900px) · ${thumbStr} local + mirrored to iPhone Scriptable.` +
+      const hasScriptable = !!(window.__bvPlatformInfo && window.__bvPlatformInfo.scriptableDetected);
+      const mirrorBtn = document.getElementById("bv-open-scriptable-thumbs");
+      if (mirrorBtn) mirrorBtn.style.display = hasScriptable ? "inline-flex" : "none";
+      info.textContent = `${count} screenshot preview${count === 1 ? "" : "s"} (900px) · ${thumbStr} local` +
+        (hasScriptable ? " + mirrored to iPhone Scriptable." : ".") +
         (trashN > 0 ? ` (${trashN} retired full-res file${trashN === 1 ? "" : "s"} waiting in iCloud media_trash.)` : "");
       const trashBtn = document.getElementById("bv-open-icloud-trash");
       if (trashBtn) trashBtn.style.display = trashN > 0 ? "inline-flex" : "none";
@@ -2411,7 +2415,7 @@
           <button type="button" class="btn btn-primary" id="bv-open-local-previews">Open Previews</button>
           <button type="button" class="btn" id="bv-open-icloud-root">Open Sync Folder</button>
           <button type="button" class="btn" id="bv-open-data-dir">Open Data Folder</button>
-          <button type="button" class="btn" id="bv-open-scriptable-thumbs">Open iPhone Mirror</button>
+          <button type="button" class="btn" id="bv-open-scriptable-thumbs" style="display:none;">Open iPhone Mirror</button>
           <button type="button" class="btn" id="bv-open-icloud-trash" style="display:none;">Open Trash</button>
         </div>
       </div>
@@ -2677,18 +2681,19 @@
       bvSwitchProfileSafe(pid, p ? p.name : pid);
     };
     wrap.querySelector("#bv-profile-quick-add").onclick = () => {
-      const name = prompt("New profile name (e.g. Partner, Business):");
-      if (!name || !name.trim()) return;
-      google.script.run.withSuccessHandler((res) => {
-        if (res && res.profile) {
-          bvRenderProfileSidebar(res);
-          if (confirm("Profile \"" + res.profile.name + "\" created!\nSwitch to it now?")) {
-            bvSwitchProfileSafe(res.profile.id, res.profile.name);
+      window.bvPromptModal("New Profile", "Profile name (e.g. Partner, Business):", "", (name) => {
+        if (!name || !name.trim()) return;
+        google.script.run.withSuccessHandler((res) => {
+          if (res && res.profile) {
+            bvRenderProfileSidebar(res);
+            if (confirm("Profile \"" + res.profile.name + "\" created!\nSwitch to it now?")) {
+              bvSwitchProfileSafe(res.profile.id, res.profile.name);
+            }
           }
-        }
-      }).withFailureHandler((err) => {
-        if (typeof showToast === "function") showToast("Create failed: " + (err.message || err));
-      }).bvProfileCreate(name.trim());
+        }).withFailureHandler((err) => {
+          if (typeof showToast === "function") showToast("Create failed: " + (err.message || err));
+        }).bvProfileCreate(name.trim());
+      });
     };
   }
 
@@ -2736,13 +2741,15 @@
     });
     list.querySelectorAll("[data-bv-prename]").forEach((btn) => {
       btn.onclick = () => {
-        const next = prompt("Rename profile \"" + btn.dataset.bvPname + "\" to:", btn.dataset.bvPname);
-        if (!next || !next.trim() || next.trim() === btn.dataset.bvPname) return;
-        google.script.run.withSuccessHandler((res) => {
-          bvRenderProfileSidebar(res);
-          bvFillProfilesCard(card, res);
-          if (typeof showToast === "function") showToast("Renamed to " + next.trim());
-        }).bvProfileRename(btn.dataset.bvPrename, next.trim());
+        const curName = btn.dataset.bvPname;
+        window.bvPromptModal("Rename Profile", `Rename "${curName}" to:`, curName, (next) => {
+          if (!next || !next.trim() || next.trim() === curName) return;
+          google.script.run.withSuccessHandler((res) => {
+            bvRenderProfileSidebar(res);
+            bvFillProfilesCard(card, res);
+            if (typeof showToast === "function") showToast("Renamed to " + next.trim());
+          }).bvProfileRename(btn.dataset.bvPrename, next.trim());
+        });
       };
     });
     list.querySelectorAll("[data-bv-pdel]").forEach((btn) => {
@@ -2781,18 +2788,19 @@
       </div>
     `;
     card.querySelector("#bv-profile-add-btn").onclick = () => {
-      const name = prompt("New profile name (e.g. Partner, Business):");
-      if (!name || !name.trim()) return;
-      google.script.run.withSuccessHandler((res) => {
-        bvRenderProfileSidebar(res);
-        bvFillProfilesCard(card, res);
-        if (typeof showToast === "function") showToast("Created profile: " + res.profile.name);
-        if (confirm("Profile \"" + res.profile.name + "\" created!\nSwitch to it now?")) {
-          bvSwitchProfileSafe(res.profile.id, res.profile.name);
-        }
-      }).withFailureHandler((err) => {
-        if (typeof showToast === "function") showToast("Create failed: " + (err.message || err));
-      }).bvProfileCreate(name.trim());
+      window.bvPromptModal("New Profile", "Profile name (e.g. Partner, Business):", "", (name) => {
+        if (!name || !name.trim()) return;
+        google.script.run.withSuccessHandler((res) => {
+          bvRenderProfileSidebar(res);
+          bvFillProfilesCard(card, res);
+          if (typeof showToast === "function") showToast("Created profile: " + res.profile.name);
+          if (confirm("Profile \"" + res.profile.name + "\" created!\nSwitch to it now?")) {
+            bvSwitchProfileSafe(res.profile.id, res.profile.name);
+          }
+        }).withFailureHandler((err) => {
+          if (typeof showToast === "function") showToast("Create failed: " + (err.message || err));
+        }).bvProfileCreate(name.trim());
+      });
     };
     anchor.insertAdjacentElement("beforebegin", card);
     if (bvProfilesCache) bvFillProfilesCard(card, bvProfilesCache);
@@ -4160,8 +4168,66 @@
     }).bvGetOnboardingState();
   }
 
+  // Cross-platform themed input modal (replaces window.prompt(), which returns null in Tauri WKWebView)
+  window.bvPromptModal = function (title, message, defaultValue, onSubmit) {
+    const existing = document.getElementById("bv-prompt-modal");
+    if (existing) existing.remove();
+    const wrap = document.createElement("div");
+    wrap.id = "bv-prompt-modal";
+    wrap.className = "bv-note-modal-backdrop";
+    wrap.style.zIndex = "100000";
+    wrap.innerHTML = `
+      <div class="bv-note-modal-card" role="dialog" aria-modal="true" aria-label="${esc(title || "Input")}" style="max-width:440px;">
+        <div class="bv-note-modal-head">
+          <h3>${esc(title || "Input")}</h3>
+          <button type="button" class="bv-acc-close" aria-label="Close">×</button>
+        </div>
+        <div class="bv-note-modal-body" style="white-space:pre-wrap;display:flex;flex-direction:column;gap:10px;">
+          <div style="font-size:13px;color:var(--muted,#aaa);">${esc(message || "")}</div>
+          <input type="text" id="bv-prompt-input" value="${esc(defaultValue || "")}" style="width:100%;" autocomplete="off" />
+        </div>
+        <div class="bv-note-modal-foot">
+          <button type="button" class="btn" id="bv-prompt-cancel">Cancel</button>
+          <button type="button" class="btn btn-primary" id="bv-prompt-ok">OK</button>
+        </div>
+      </div>
+    `;
+    const input = wrap.querySelector("#bv-prompt-input");
+    const close = () => {
+      document.removeEventListener("keydown", onKey);
+      wrap.remove();
+    };
+    const submit = () => {
+      const val = input.value;
+      close();
+      if (typeof onSubmit === "function") onSubmit(val);
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") { e.preventDefault(); close(); }
+      else if (e.key === "Enter") { e.preventDefault(); submit(); }
+    };
+    wrap.addEventListener("click", (e) => { if (e.target === wrap) close(); });
+    wrap.querySelector(".bv-acc-close").onclick = close;
+    wrap.querySelector("#bv-prompt-cancel").onclick = close;
+    wrap.querySelector("#bv-prompt-ok").onclick = submit;
+    document.addEventListener("keydown", onKey);
+    document.body.appendChild(wrap);
+    setTimeout(() => { input.focus(); input.select(); }, 15);
+  };
+
+  function bvLoadPlatformInfo() {
+    if (!window.google || !google.script || !google.script.run || !google.script.run.bvGetPlatformInfo) return;
+    google.script.run.withSuccessHandler((info) => {
+      if (info) {
+        window.__bvPlatformInfo = info;
+        bvRefreshStorageButton();
+      }
+    }).bvGetPlatformInfo();
+  }
+
   function bvStartDesktopLiveSync() {
     if (window.__bvOfflineApp || window.__bvScriptable) return;
+    bvLoadPlatformInfo();
     bvRunSyncPoll(false);
     bvMaybeShowOnboarding();
   }

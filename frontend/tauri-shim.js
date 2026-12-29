@@ -45,4 +45,24 @@
   window.google = window.google || {};
   window.google.script = window.google.script || {};
   window.google.script.run = createRunner(null, null, undefined);
+
+  // Route window.open() and target="_blank" external links to the system browser across macOS/Windows/Linux
+  const origOpen = window.open;
+  window.open = function (url, target, features) {
+    const s = String(url || "");
+    if (/^https?:\/\//i.test(s)) {
+      invokeRpc("bvOpenUrl", [s]).catch(() => {});
+      return null;
+    }
+    return typeof origOpen === "function" ? origOpen.call(window, url, target, features) : null;
+  };
+  document.addEventListener("click", (e) => {
+    const a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
+    if (!a) return;
+    const href = a.getAttribute("href") || "";
+    if (/^https?:\/\//i.test(href) && (a.getAttribute("target") === "_blank" || !href.startsWith(location.origin))) {
+      e.preventDefault();
+      invokeRpc("bvOpenUrl", [href]).catch(() => {});
+    }
+  }, true);
 })();

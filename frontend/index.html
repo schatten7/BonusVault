@@ -1,7 +1,7 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
   <head>
-    <base target="_top" />
+    <meta charset="utf-8" />
     <title>BonusVault</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="stylesheet" href="desktop-enhancements.css" />
@@ -25,18 +25,6 @@
 #reeligibility-body td:nth-child(3) {
   font-weight: 700;
   color: var(--accent);
-}
-
-/* Status column coloring */
-#exp-body td:nth-child(2):has-text("Active"),
-#reeligibility-body td:nth-child(2):has-text("Active") {
-  color: #00ff9d;
-  font-weight: 500;
-}
-
-#exp-body td:nth-child(2):has-text("Inactive"),
-#reeligibility-body td:nth-child(2):has-text("Inactive") {
-  color: #888;
 }
 
 /* Edit buttons - use accent color */
@@ -3860,11 +3848,11 @@ function bvPortalSave(){
  const v=k=>document.getElementById('bvp-'+k).value;
  const x={id:v('id'),portal:v('portal'),bankOffer:v('bank'),accountId:v('account'),amount:v('amount'),status:v('status'),startedDate:v('started'),expectedDate:v('expected'),receivedDate:v('received'),category:v('category'),taxForm:v('form'),terms:v('terms'),notes:v('notes'),url:v('url')};
  const b=document.getElementById('bvp-save');b.disabled=true;document.getElementById('bvp-error').textContent='';
- google.script.run.withSuccessHandler(()=>{b.disabled=false;bvPortalClose();loadData(()=>renderPage('accounts'));showToast('Portal offer saved to Google Sheets');}).withFailureHandler(e=>{b.disabled=false;document.getElementById('bvp-error').textContent=e.message;bvgOpen('portal','terms');}).saveBonusVaultPortalOffer(x);
+ google.script.run.withSuccessHandler(()=>{b.disabled=false;bvPortalClose();loadData(()=>renderPage('accounts'));showToast('Portal offer saved');}).withFailureHandler(e=>{b.disabled=false;document.getElementById('bvp-error').textContent=e.message;bvgOpen('portal','terms');}).saveBonusVaultPortalOffer(x);
 }
 function bvPortalRefresh(){loadData(()=>renderPage('accounts'));}
 function bvPortalDelete(id){if(!confirm('Archive this portal offer? Taxable-income events and bank accounts are NOT deleted. Linked tax entries must be relinked first.'))return;google.script.run.withSuccessHandler(()=>{bvPortalClose();bvPortalRefresh();}).withFailureHandler(e=>document.getElementById('bvp-error').textContent=e.message).deleteBonusVaultPortalOffer(id);}
-function bvPortalConvert(id){const a=accounts.find(x=>x.id===id);if(!a)return;const portal=prompt('Portal name (e.g. Swagbucks)',(a.bank||'').split(/\s*[-–]\s*/)[0]);if(!portal)return;const bankOffer=prompt('Bank offer (e.g. Chime Checking)',a.bank||'');if(!bankOffer)return;if(!confirm('Create a portal offer from this legacy record? Its original account, transactions and income links will be retained for reference. The new offer will NOT automatically create or duplicate an income event.'))return;google.script.run.withSuccessHandler(()=>{bvPortalRefresh();showToast('Legacy account converted. Review income linking.');}).withFailureHandler(e=>showToast('Conversion failed: '+e.message)).convertLegacyAccountToPortal(id,portal,bankOffer);}
+function bvPortalConvert(id){const a=accounts.find(x=>x.id===id);if(!a)return;const ask=typeof window.bvPromptModal==='function'?window.bvPromptModal:(t,m,v,cb)=>{const r=prompt(m,v);if(r)cb(r);};ask('Convert to Portal Offer','Portal name (e.g. Swagbucks):',(a.bank||'').split(/\s*[-–]\s*/)[0],portal=>{if(!portal||!portal.trim())return;ask('Convert to Portal Offer','Bank offer (e.g. Chime Checking):',a.bank||'',bankOffer=>{if(!bankOffer||!bankOffer.trim())return;if(!confirm('Create a portal offer from this legacy record? Its original account, transactions and income links will be retained for reference. The new offer will NOT automatically create or duplicate an income event.'))return;google.script.run.withSuccessHandler(()=>{bvPortalRefresh();showToast('Legacy account converted. Review income linking.');}).withFailureHandler(e=>showToast('Conversion failed: '+e.message)).convertLegacyAccountToPortal(id,portal.trim(),bankOffer.trim());});});}
 
 function bvPortalLinkExisting(id){
  const p=portalOffers.find(x=>x.id===id);if(!p)return;
@@ -3872,9 +3860,11 @@ function bvPortalLinkExisting(id){
    const candidates=(data.entries||[]).filter(e=>['Portal bonus','Referral bonus (portal)'].includes(e.category)&&(!e.accountId||e.accountId===id));
    const matches=candidates.filter(e=>Math.abs(Number(e.amount)-Number(p.amount))<0.01);
    const lines=matches.slice(0,12).map(e=>e.id+' | '+e.bank+' | '+bvMoney(e.amount)+' | '+e.status).join('\n');
-   const entryId=prompt('Paste an existing Entry ID to link it to this offer. No income entry will be duplicated.\n\nMatching amount candidates:\n'+(lines||'(none)'));
-   if(!entryId)return;
-   google.script.run.withSuccessHandler(()=>{bvPortalClose();bvPortalRefresh();showToast('Existing income event linked to portal offer');}).withFailureHandler(err=>{document.getElementById('bvp-error').textContent=err.message;}).linkBonusVaultPortalIncome(id,entryId.trim());
+   const ask=typeof window.bvPromptModal==='function'?window.bvPromptModal:(t,m,v,cb)=>{const r=prompt(m,v);if(r)cb(r);};
+   ask('Link Existing Income Event','Paste an existing Entry ID to link it to this offer (no income entry will be duplicated).\n\nMatching amount candidates:\n'+(lines||'(none)'),'',entryId=>{
+     if(!entryId||!entryId.trim())return;
+     google.script.run.withSuccessHandler(()=>{bvPortalClose();bvPortalRefresh();showToast('Existing income event linked to portal offer');}).withFailureHandler(err=>{document.getElementById('bvp-error').textContent=err.message;}).linkBonusVaultPortalIncome(id,entryId.trim());
+   });
  }).withFailureHandler(e=>{document.getElementById('bvp-error').textContent=e.message;}).getBonusVaultIncomeEntries();
 }
 

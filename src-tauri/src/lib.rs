@@ -139,6 +139,7 @@ fn dispatch_rpc(
             "os": std::env::consts::OS,
             "arch": std::env::consts::ARCH,
             "appleCalendarSupported": cfg!(target_os = "macos"),
+            "scriptableDetected": store::scriptable_docs_dir().is_some(),
             "icloudDetected": store::detect_icloud_dir().map(|p| p.to_string_lossy().to_string()).unwrap_or_default(),
             "imgBaseUrl": img_base_url(),
             "dataDir": store::app_data_dir().to_string_lossy().to_string(),
@@ -2074,6 +2075,7 @@ fn serve_bvimg_response(uri: &tauri::http::Uri) -> tauri::http::Response<Vec<u8>
                 return tauri::http::Response::builder()
                     .status(200)
                     .header("Content-Type", ctype)
+                    .header("Access-Control-Allow-Origin", "*")
                     .header("Cache-Control", "max-age=86400")
                     .body(bytes)
                     .unwrap();

@@ -368,7 +368,7 @@ pub fn export_offline_app(cfg: &AppConfig) -> Result<String, String> {
     html = html.replace(r#"<script src="desktop-enhancements.js"></script>"#, "");
 
     let head_inject = format!(
-        "<meta charset=\"utf-8\" />\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0\" />\n<style>\n{ENH_CSS}\n{MOBILE_CSS}\n</style>\n{offline_js}"
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0\" />\n<style>\n{ENH_CSS}\n{MOBILE_CSS}\n</style>\n{offline_js}"
     );
     if let Some(pos) = html.find("</head>") {
         html.insert_str(pos, &format!("{head_inject}\n"));
