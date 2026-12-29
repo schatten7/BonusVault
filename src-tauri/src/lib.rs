@@ -68,10 +68,11 @@ fn save_and_sync(pid: &str, st: &mut Value, cfg: &AppConfig) -> Result<(), Strin
     if let Err(e) = xlsx::write_profile_workbook(&xlsx_path, st) {
         store::sync_log(&format!("auto xlsx write error ({pid}): {e}"));
     }
-    let cal_name = {
+    let (cal_name, profile_prefix) = {
         let meta = store::load_profiles_meta();
-        meta.get("profiles")
-            .and_then(|v| v.as_array())
+        let profiles = meta.get("profiles").and_then(|v| v.as_array());
+        let multi = profiles.map(|a| a.len() > 1).unwrap_or(false);
+        let cname = profiles
             .and_then(|arr| arr.iter().find(|p| as_str(p, "id") == pid))
             .map(|p| {
                 let c = as_str(p, "calendarName");
@@ -81,9 +82,10 @@ fn save_and_sync(pid: &str, st: &mut Value, cfg: &AppConfig) -> Result<(), Strin
                     c.to_string()
                 }
             })
-            .unwrap_or_else(|| "BonusVault".to_string())
+            .unwrap_or_else(|| "BonusVault".to_string());
+        (cname, if multi { Some(pname.clone()) } else { None })
     };
-    let events = calendar::collect_events(st);
+    let events = calendar::collect_events(st, profile_prefix.as_deref());
     let _ = calendar::write_ics(&events, &store::profile_ics_file(pid), &cal_name);
     if let Some(sync_root) = store::active_sync_root(cfg) {
         let sync_ics = sync_root
@@ -1442,7 +1444,10 @@ fn dispatch_rpc(
         // --- Calendar Integrations (macOS Apple Cal + .ics + Google Calendar Links) ---
         "bvGetCalendarInfo" => {
             let st = store::load_store(&pid);
-            let events = calendar::collect_events(&st);
+            let meta = store::load_profiles_meta();
+            let multi = meta.get("profiles").and_then(|v| v.as_array()).map(|a| a.len() > 1).unwrap_or(false);
+            let pname = store::active_profile_name();
+            let events = calendar::collect_events(&st, if multi { Some(pname.as_str()) } else { None });
             let cal_name = store::active_calendar_name();
             let ics_path = store::profile_ics_file(&pid);
             Ok(json!({
@@ -1457,9 +1462,12 @@ fn dispatch_rpc(
         }
         "bvSyncAppleCalendar" => {
             let st = store::load_store(&pid);
+            let meta = store::load_profiles_meta();
+            let multi = meta.get("profiles").and_then(|v| v.as_array()).map(|a| a.len() > 1).unwrap_or(false);
+            let pname = store::active_profile_name();
             let cal_name = store::active_calendar_name();
             let ics_path = store::profile_ics_file(&pid);
-            let events = calendar::collect_events(&st);
+            let events = calendar::collect_events(&st, if multi { Some(pname.as_str()) } else { None });
             let ics_str = calendar::write_ics(&events, &ics_path, &cal_name)?;
             let count = calendar::sync_apple_calendar(&events, &cal_name)?;
             let ts = chrono::Local::now().format("%-I:%M %p").to_string();
@@ -1473,9 +1481,12 @@ fn dispatch_rpc(
         }
         "bvExportCalendarICS" => {
             let st = store::load_store(&pid);
+            let meta = store::load_profiles_meta();
+            let multi = meta.get("profiles").and_then(|v| v.as_array()).map(|a| a.len() > 1).unwrap_or(false);
+            let pname = store::active_profile_name();
             let cal_name = store::active_calendar_name();
             let ics_path = store::profile_ics_file(&pid);
-            let events = calendar::collect_events(&st);
+            let events = calendar::collect_events(&st, if multi { Some(pname.as_str()) } else { None });
             let ics_str = calendar::write_ics(&events, &ics_path, &cal_name)?;
             calendar::reveal_in_file_manager(&ics_path);
             Ok(json!({
@@ -1488,9 +1499,12 @@ fn dispatch_rpc(
         }
         "bvOpenIcsInCalendarApp" => {
             let st = store::load_store(&pid);
+            let meta = store::load_profiles_meta();
+            let multi = meta.get("profiles").and_then(|v| v.as_array()).map(|a| a.len() > 1).unwrap_or(false);
+            let pname = store::active_profile_name();
             let cal_name = store::active_calendar_name();
             let ics_path = store::profile_ics_file(&pid);
-            let events = calendar::collect_events(&st);
+            let events = calendar::collect_events(&st, if multi { Some(pname.as_str()) } else { None });
             calendar::write_ics(&events, &ics_path, &cal_name)?;
             calendar::open_file_default(&ics_path)?;
             Ok(json!({
@@ -1500,9 +1514,12 @@ fn dispatch_rpc(
         }
         "bvOpenGoogleCalendarImport" => {
             let st = store::load_store(&pid);
+            let meta = store::load_profiles_meta();
+            let multi = meta.get("profiles").and_then(|v| v.as_array()).map(|a| a.len() > 1).unwrap_or(false);
+            let pname = store::active_profile_name();
             let cal_name = store::active_calendar_name();
             let ics_path = store::profile_ics_file(&pid);
-            let events = calendar::collect_events(&st);
+            let events = calendar::collect_events(&st, if multi { Some(pname.as_str()) } else { None });
             calendar::write_ics(&events, &ics_path, &cal_name)?;
             calendar::reveal_in_file_manager(&ics_path);
             calendar::open_url(calendar::GOOGLE_CALENDAR_IMPORT_URL)?;

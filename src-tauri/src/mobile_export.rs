@@ -416,11 +416,12 @@ pub fn export_static_snapshot(cfg: &AppConfig) -> Result<String, String> {
     let mut sections = String::new();
 
     if let Some(profiles) = meta.get("profiles").and_then(|v| v.as_array()) {
+        let multi = profiles.len() > 1;
         for p in profiles {
             let pid = safe_profile_id(as_str(p, "id"));
             let pname = as_str(p, "name");
             let st = store::load_store(&pid);
-            let evs = collect_events(&st);
+            let evs = collect_events(&st, if multi { Some(pname) } else { None });
             let accs = st.get("accounts").and_then(|v| v.as_array()).cloned().unwrap_or_default();
             let active_n = accs.iter().filter(|a| as_str(a, "status") == "active").count();
             let inc = st.get("incomeEntries").and_then(|v| v.as_array()).cloned().unwrap_or_default();

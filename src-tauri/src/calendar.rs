@@ -67,7 +67,30 @@ fn make_event(uid: String, d: NaiveDate, title: String, notes: String, kind: &st
     }
 }
 
-pub fn collect_events(store: &Value) -> Vec<CalendarEvent> {
+/// Strip a trailing ` YYYYMMDD` open-date suffix appended by BonusVault account naming.
+pub fn clean_display_name(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.len() > 9 {
+        let split_at = trimmed.len() - 8;
+        let tail = &trimmed[split_at..];
+        let head = &trimmed[..split_at];
+        if tail.chars().all(|c| c.is_ascii_digit())
+            && head.ends_with(|c: char| c.is_ascii_whitespace())
+        {
+            return head.trim_end().to_string();
+        }
+    }
+    trimmed.to_string()
+}
+
+fn format_title(profile_prefix: Option<&str>, action_title: String) -> String {
+    match profile_prefix.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(p) => format!("{p} — {action_title}"),
+        None => action_title,
+    }
+}
+
+pub fn collect_events(store: &Value, profile_prefix: Option<&str>) -> Vec<CalendarEvent> {
     let today = Local::now().date_naive();
     let mut events = Vec::new();
     let accounts = store
@@ -86,6 +109,7 @@ pub fn collect_events(store: &Value) -> Vec<CalendarEvent> {
                 if !b.is_empty() { b } else { "Account" }
             }
         };
+        let display_name = clean_display_name(name);
         let acc_id = as_str(acc, "id");
 
         if as_str(acc, "status") == "active" {
@@ -99,7 +123,10 @@ pub fn collect_events(store: &Value) -> Vec<CalendarEvent> {
                     events.push(make_event(
                         format!("bv-dd-{acc_id}-{}", d.format("%Y-%m-%d")),
                         d,
-                        format!("BonusVault DD: {name} ({})", fmt_money0(dd_req)),
+                        format_title(
+                            profile_prefix,
+                            format!("Direct Deposit: {display_name} ({})", fmt_money0(dd_req)),
+                        ),
                         format!("Direct deposit of ${dd_req:.2} required for {name}."),
                         "Direct Deposit",
                     ));
@@ -120,7 +147,10 @@ pub fn collect_events(store: &Value) -> Vec<CalendarEvent> {
                     events.push(make_event(
                         format!("bv-fee-{acc_id}-{}", cycle.due.format("%Y-%m-%d")),
                         cycle.due,
-                        format!("BonusVault Fee Waiver: {name} ({})", fmt_money0(fee_req)),
+                        format_title(
+                            profile_prefix,
+                            format!("Waive Fee: {display_name} ({})", fmt_money0(fee_req)),
+                        ),
                         format!(
                             "Deposit/activity requirement of ${fee_req:.2} to waive fee on {name} ({freq}, day {}).",
                             as_str(acc, "feeRange")
@@ -135,7 +165,7 @@ pub fn collect_events(store: &Value) -> Vec<CalendarEvent> {
                     events.push(make_event(
                         format!("bv-close-{acc_id}-{}", d.format("%Y-%m-%d")),
                         d,
-                        format!("BonusVault Close: {name}"),
+                        format_title(profile_prefix, format!("Close {display_name}")),
                         format!("Planned close date for {name}."),
                         "Account Close",
                     ));
@@ -150,7 +180,10 @@ pub fn collect_events(store: &Value) -> Vec<CalendarEvent> {
                     events.push(make_event(
                         format!("bv-bonus-{acc_id}-{}", d.format("%Y-%m-%d")),
                         d,
-                        format!("BonusVault Bonus Expected: {name} ({})", fmt_money0(bonus)),
+                        format_title(
+                            profile_prefix,
+                            format!("Bonus Expected: {display_name} ({})", fmt_money0(bonus)),
+                        ),
                         format!("Expected bonus payout for {name}."),
                         "Bonus",
                     ));
@@ -205,7 +238,7 @@ pub fn collect_events(store: &Value) -> Vec<CalendarEvent> {
                 events.push(make_event(
                     format!("bv-reelig-{acc_id}-{}", d.format("%Y-%m-%d")),
                     d,
-                    format!("BonusVault Re-eligible: {name}"),
+                    format_title(profile_prefix, format!("Re-eligible: {display_name}")),
                     note,
                     "Re-eligibility",
                 ));
@@ -237,6 +270,7 @@ pub fn collect_events(store: &Value) -> Vec<CalendarEvent> {
                         }
                     }
                 };
+                let clean_label = clean_display_name(label);
                 let amt_str = if amt > 0.0 {
                     format!(" ({})", fmt_money0(amt))
                 } else {
@@ -249,7 +283,7 @@ pub fn collect_events(store: &Value) -> Vec<CalendarEvent> {
                 events.push(make_event(
                     format!("bv-mt-{}-{}", as_str(mt, "id"), cycle.due.format("%Y-%m-%d")),
                     cycle.due,
-                    format!("BonusVault Transfer: {label}{amt_str}"),
+                    format_title(profile_prefix, format!("Transfer: {clean_label}{amt_str}")),
                     format!("{} -> {}", as_str(mt, "from"), to_disp).trim().to_string(),
                     "Transfer",
                 ));
@@ -506,10 +540,46 @@ mod tests {
 
     #[test]
     fn google_calendar_url_formats_all_day_event() {
-        let u = google_calendar_event_url("BonusVault Close: Acme", "2026-05-10", "Close checking");
+        let u = google_calendar_event_url("Close Northstar Checking", "2026-05-10", "Close checking");
         assert!(u.starts_with("https://calendar.google.com/calendar/render?action=TEMPLATE"));
         assert!(u.contains("dates=20260510/20260511"));
-        assert!(u.contains("BonusVault%20Close"));
+        assert!(u.contains("Close%20Northstar"));
+    }
+
+    #[test]
+    fn strips_trailing_open_date_and_formats_profile_prefix() {
+        use serde_json::json;
+        assert_eq!(clean_display_name("Northstar Bank Checking 20261114"), "Northstar Bank Checking");
+        assert_eq!(clean_display_name("Credit Union 1 Checking"), "Credit Union 1 Checking");
+
+        let st = json!({
+            "accounts": [{
+                "id": "a1",
+                "accountName": "Northstar Bank Checking 20261114",
+                "bank": "Northstar Bank",
+                "status": "active",
+                "directDepositRequired": 1500,
+                "directDepositDeadline": "2026-06-15",
+                "closeDate": "2026-09-01",
+                "expectedBonusDate": "2026-07-01",
+                "promoBonus": 400,
+                "reEligible": true,
+                "reEligibleMode": "manual",
+                "reEligibleDate": "2027-09-01"
+            }],
+            "monthlyTransfers": []
+        });
+
+        let single = collect_events(&st, None);
+        assert!(single.iter().any(|e| e.title == "Direct Deposit: Northstar Bank Checking ($1,500)"));
+        assert!(single.iter().any(|e| e.title == "Close Northstar Bank Checking"));
+        assert!(single.iter().any(|e| e.title == "Bonus Expected: Northstar Bank Checking ($400)"));
+        assert!(single.iter().any(|e| e.title == "Re-eligible: Northstar Bank Checking"));
+        assert!(single.iter().all(|e| !e.title.contains("BonusVault")));
+        assert!(single.iter().any(|e| e.notes.contains("Northstar Bank Checking 20261114")));
+
+        let multi = collect_events(&st, Some("Partner"));
+        assert!(multi.iter().any(|e| e.title == "Partner — Direct Deposit: Northstar Bank Checking ($1,500)"));
     }
 
     #[test]
@@ -518,7 +588,7 @@ mod tests {
         let evs = vec![make_event(
             "uid1".to_string(),
             NaiveDate::from_ymd_opt(2026, 6, 15).unwrap(),
-            "BonusVault DD: Acme ($500)".to_string(),
+            "Direct Deposit: Acme Checking ($500)".to_string(),
             "Note, with; punctuation".to_string(),
             "Direct Deposit",
         )];
@@ -526,6 +596,7 @@ mod tests {
         let text = fs::read_to_string(&tmp).unwrap();
         assert!(text.contains("BEGIN:VCALENDAR"));
         assert!(text.contains("X-WR-CALNAME:BonusVault - Test"));
+        assert!(text.contains("SUMMARY:Direct Deposit: Acme Checking ($500)"));
         assert!(text.contains("DTSTART;VALUE=DATE:20260615"));
         assert!(text.contains("DTEND;VALUE=DATE:20260616"));
         assert!(text.contains("Note\\, with\\; punctuation"));
