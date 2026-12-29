@@ -2093,28 +2093,35 @@
               }).bvInboxToggleDone(it.id, false);
             };
             card.querySelector('[data-act="del"]').onclick = () => {
-              if (!confirm("Move this screenshot to BonusVault Trash? You can undo or recover it later.")) return;
-              const removed = it;
-              google.script.run.withSuccessHandler(() => {
-                bvInboxItems = bvInboxItems.filter((x) => x.id !== removed.id);
-                updateInboxBadge(bvInboxItems);
-                bvRefreshMediaCounts();
-                syncTabLabelsAndThumb();
-                drawGrid();
-                bvRefreshStorageButton();
-                if (typeof showUndoToast === "function") {
-                  showUndoToast("Moved to Trash", () => {
-                    google.script.run.withSuccessHandler((res) => {
-                      if (res && res.ok) {
-                        if (bvInboxOpen) openInboxPage();
-                        else refreshInboxBadge();
-                      }
-                    }).bvInboxRestore(removed.id);
-                  });
-                } else if (typeof showToast === "function") {
-                  showToast("Moved to Trash");
-                }
-              }).bvInboxDelete(removed.id);
+              window.bvConfirmModal(
+                "Move Screenshot to Trash",
+                "Move this screenshot to BonusVault Trash? You can undo or recover it later.",
+                () => {
+                  const removed = it;
+                  google.script.run.withSuccessHandler(() => {
+                    bvInboxItems = bvInboxItems.filter((x) => x.id !== removed.id);
+                    updateInboxBadge(bvInboxItems);
+                    bvRefreshMediaCounts();
+                    syncTabLabelsAndThumb();
+                    drawGrid();
+                    bvRefreshStorageButton();
+                    if (typeof showUndoToast === "function") {
+                      showUndoToast("Moved to Trash", () => {
+                        google.script.run.withSuccessHandler((res) => {
+                          if (res && res.ok) {
+                            if (bvInboxOpen) openInboxPage();
+                            else refreshInboxBadge();
+                          }
+                        }).bvInboxRestore(removed.id);
+                      });
+                    } else if (typeof showToast === "function") {
+                      showToast("Moved to Trash");
+                    }
+                  }).bvInboxDelete(removed.id);
+                },
+                null,
+                { okLabel: "Move to Trash", danger: true }
+              );
             };
           } else {
             card.querySelector('[data-act="acc"]').onclick = () => typeof newAccount === "function" && newAccount();
@@ -2548,19 +2555,21 @@
         </div>
       </div>
       <div class="bv-settings-card-body">
-        <div style="display:flex;flex-direction:column;gap:10px;">
-          <label style="display:flex;align-items:center;gap:8px;font-size:13.5px;cursor:pointer;">
-            <input type="checkbox" id="bv-notif-tray" /> Keep running in system tray when closing the window
+        <div style="display:flex;flex-direction:column;gap:12px;">
+          <label class="bv-settings-check">
+            <input type="checkbox" id="bv-notif-tray" /><span>Keep running in system tray when closing the window</span>
           </label>
-          <label style="display:flex;align-items:center;gap:8px;font-size:13.5px;cursor:pointer;">
-            <input type="checkbox" id="bv-notif-enabled" /> Send native OS notifications for upcoming & overdue deadlines
+          <label class="bv-settings-check">
+            <input type="checkbox" id="bv-notif-enabled" /><span>Send native OS notifications for upcoming & overdue deadlines</span>
           </label>
-          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
-            <label style="font-size:13px;color:var(--muted);">Notify days ahead:
-              <input type="number" id="bv-notif-days" min="0" max="60" style="width:70px;margin-left:6px;padding:6px 8px;border-radius:8px;" />
+          <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-end;margin-top:4px;">
+            <label style="display:flex;flex-direction:column;gap:6px;margin:0;font-size:13px;color:var(--muted);">
+              <span style="white-space:nowrap;">Notify days ahead</span>
+              <input type="number" id="bv-notif-days" min="0" max="60" style="width:84px;padding:8px 10px;border-radius:8px;margin:0;" />
             </label>
-            <label style="font-size:13px;color:var(--muted);flex:1;min-width:220px;">Optional ntfy.sh topic:
-              <input type="text" id="bv-notif-ntfy" placeholder="e.g. my-secret-bonusvault-topic" style="margin-top:4px;width:100%;" />
+            <label style="display:flex;flex-direction:column;gap:6px;margin:0;font-size:13px;color:var(--muted);flex:1;min-width:220px;">
+              <span style="white-space:nowrap;">Optional ntfy.sh topic</span>
+              <input type="text" id="bv-notif-ntfy" placeholder="e.g. my-secret-bonusvault-topic" style="width:100%;margin:0;" />
             </label>
           </div>
           <div class="bv-settings-inline" style="margin-top:4px;gap:8px;">
@@ -2627,17 +2636,30 @@
     }
   }
 
-  function bvSwitchProfileSafe(pid, name) {
+  function bvSwitchProfileSafe(pid, name, skipDirtyCheck) {
     if (!pid) return;
-    if (bvHasActiveEdit()) {
-      if (!confirm("You have an open form or active edit. Switch to \"" + (name || pid) + "\" anyway?")) return;
+    const doSwitch = () => {
+      google.script.run.withSuccessHandler(() => {
+        if (typeof showToast === "function") showToast("Switched to profile: " + (name || pid));
+        setTimeout(bvHardReload, 100);
+      }).withFailureHandler((err) => {
+        if (typeof showToast === "function") showToast("Could not switch profile: " + (err.message || err));
+      }).bvProfileSwitch(pid);
+    };
+    if (!skipDirtyCheck && bvHasActiveEdit()) {
+      window.bvConfirmModal(
+        "Switch Profile?",
+        "You have an open form or active edit. Switch to \"" + (name || pid) + "\" anyway?",
+        doSwitch,
+        () => {
+          const sel = document.getElementById("bv-profile-select");
+          if (sel && bvProfilesCache) sel.value = bvProfilesCache.activeProfile;
+        },
+        { okLabel: "Switch Profile" }
+      );
+      return;
     }
-    google.script.run.withSuccessHandler(() => {
-      if (typeof showToast === "function") showToast("Switched to profile: " + (name || pid));
-      setTimeout(bvHardReload, 100);
-    }).withFailureHandler((err) => {
-      if (typeof showToast === "function") showToast("Could not switch profile: " + (err.message || err));
-    }).bvProfileSwitch(pid);
+    doSwitch();
   }
 
   function bvRenderProfileSidebar(meta) {
@@ -2686,9 +2708,13 @@
         google.script.run.withSuccessHandler((res) => {
           if (res && res.profile) {
             bvRenderProfileSidebar(res);
-            if (confirm("Profile \"" + res.profile.name + "\" created!\nSwitch to it now?")) {
-              bvSwitchProfileSafe(res.profile.id, res.profile.name);
-            }
+            window.bvConfirmModal(
+              "Profile Created",
+              "Profile \"" + res.profile.name + "\" created!\nSwitch to it now?",
+              () => bvSwitchProfileSafe(res.profile.id, res.profile.name),
+              null,
+              { okLabel: "Switch Now", cancelLabel: "Stay Here" }
+            );
           }
         }).withFailureHandler((err) => {
           if (typeof showToast === "function") showToast("Create failed: " + (err.message || err));
@@ -2754,12 +2780,19 @@
     });
     list.querySelectorAll("[data-bv-pdel]").forEach((btn) => {
       btn.onclick = () => {
-        if (!confirm("Remove profile \"" + btn.dataset.bvPname + "\" from the profile list?\n(Its files stay safe on disk.)")) return;
-        google.script.run.withSuccessHandler((res) => {
-          bvRenderProfileSidebar(res);
-          bvFillProfilesCard(card, res);
-          if (res.activeProfile !== meta.activeProfile) bvHardReload();
-        }).bvProfileDelete(btn.dataset.bvPdel);
+        window.bvConfirmModal(
+          "Remove Profile?",
+          "Remove profile \"" + btn.dataset.bvPname + "\" from the profile list?\n(Its files stay safe on disk.)",
+          () => {
+            google.script.run.withSuccessHandler((res) => {
+              bvRenderProfileSidebar(res);
+              bvFillProfilesCard(card, res);
+              if (res.activeProfile !== meta.activeProfile) bvHardReload();
+            }).bvProfileDelete(btn.dataset.bvPdel);
+          },
+          null,
+          { okLabel: "Remove", danger: true }
+        );
       };
     });
   }
@@ -2794,9 +2827,13 @@
           bvRenderProfileSidebar(res);
           bvFillProfilesCard(card, res);
           if (typeof showToast === "function") showToast("Created profile: " + res.profile.name);
-          if (confirm("Profile \"" + res.profile.name + "\" created!\nSwitch to it now?")) {
-            bvSwitchProfileSafe(res.profile.id, res.profile.name);
-          }
+          window.bvConfirmModal(
+            "Profile Created",
+            "Profile \"" + res.profile.name + "\" created!\nSwitch to it now?",
+            () => bvSwitchProfileSafe(res.profile.id, res.profile.name),
+            null,
+            { okLabel: "Switch Now", cancelLabel: "Stay Here" }
+          );
         }).withFailureHandler((err) => {
           if (typeof showToast === "function") showToast("Create failed: " + (err.message || err));
         }).bvProfileCreate(name.trim());
@@ -2838,8 +2875,8 @@
         <details id="bv-cal-caldav-details" style="margin-top:10px;padding:10px 12px;border-radius:12px;background:var(--bv-raised,var(--surface,#1a1a1a));border:1px solid var(--bv-border,#333);">
           <summary style="cursor:pointer;font-weight:600;font-size:13px;color:var(--text,#f0f0f0);">CalDAV 2-Way Sync (Optional — iCloud / Fastmail / Nextcloud)</summary>
           <div style="margin-top:10px;display:flex;flex-direction:column;gap:8px;">
-            <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;cursor:pointer;">
-              <input type="checkbox" id="bv-caldav-enabled" /> Enable CalDAV 2-way sync (never overwrites user-added events)
+            <label class="bv-settings-check" style="font-size:12.5px;">
+              <input type="checkbox" id="bv-caldav-enabled" /><span>Enable CalDAV 2-way sync (never overwrites user-added events)</span>
             </label>
             <input id="bv-caldav-url" type="url" placeholder="https://caldav.icloud.com/... or Nextcloud/Fastmail calendar URL" />
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -4131,8 +4168,8 @@
               </div>
               <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;"><input type="radio" name="bv-ob-sync" value="local" /> Skip for now (local-only on this computer)</label>
             </div>
-            <label style="display:flex;align-items:center;gap:8px;font-size:13px;padding:10px 12px;border-radius:10px;background:var(--bv-raised,#1a1a1a);border:1px solid var(--bv-border,#333);cursor:pointer;">
-              <input type="checkbox" id="bv-ob-sample" /> Load fictional sample data to explore BonusVault
+            <label style="display:flex;align-items:center;gap:10px;margin:0;font-size:13px;padding:10px 12px;border-radius:10px;background:var(--bv-raised,#1a1a1a);border:1px solid var(--bv-border,#333);cursor:pointer;color:var(--text,#f0f0f0);">
+              <input type="checkbox" id="bv-ob-sample" style="width:18px;height:18px;margin:0;padding:0;flex:0 0 18px;" /><span>Load fictional sample data to explore BonusVault</span>
             </label>
           </div>
           <div class="bv-note-modal-foot">
@@ -4167,6 +4204,56 @@
       };
     }).bvGetOnboardingState();
   }
+
+  // Cross-platform themed confirmation modal (replaces window.confirm(), which hangs or fails to block in Tauri WKWebView)
+  window.bvConfirmModal = function (title, message, onConfirm, onCancel, opts) {
+    const existing = document.getElementById("bv-confirm-modal");
+    if (existing) existing.remove();
+    const o = opts || {};
+    const okLabel = o.okLabel || "Confirm";
+    const cancelLabel = o.cancelLabel || "Cancel";
+    const danger = !!o.danger;
+    const wrap = document.createElement("div");
+    wrap.id = "bv-confirm-modal";
+    wrap.className = "bv-note-modal-backdrop";
+    wrap.style.zIndex = "100000";
+    wrap.innerHTML = `
+      <div class="bv-note-modal-card" role="dialog" aria-modal="true" aria-label="${esc(title || "Confirm")}" style="max-width:440px;">
+        <div class="bv-note-modal-head">
+          <h3>${esc(title || "Confirm")}</h3>
+          <button type="button" class="bv-acc-close" aria-label="Close">×</button>
+        </div>
+        <div class="bv-note-modal-body" style="white-space:pre-wrap;font-size:13.5px;line-height:1.5;color:var(--text,#f0f0f0);">${esc(message || "")}</div>
+        <div class="bv-note-modal-foot">
+          <button type="button" class="btn" id="bv-confirm-cancel">${esc(cancelLabel)}</button>
+          <button type="button" class="btn ${danger ? "" : "btn-primary"}" id="bv-confirm-ok" ${danger ? 'style="background:#d93838;border-color:#d93838;color:#fff;"' : ""}>${esc(okLabel)}</button>
+        </div>
+      </div>
+    `;
+    let settled = false;
+    const close = (confirmed) => {
+      if (settled) return;
+      settled = true;
+      document.removeEventListener("keydown", onKey);
+      wrap.remove();
+      if (confirmed) {
+        if (typeof onConfirm === "function") onConfirm();
+      } else {
+        if (typeof onCancel === "function") onCancel();
+      }
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") { e.preventDefault(); close(false); }
+      else if (e.key === "Enter") { e.preventDefault(); close(true); }
+    };
+    wrap.addEventListener("click", (e) => { if (e.target === wrap) close(false); });
+    wrap.querySelector(".bv-acc-close").onclick = () => close(false);
+    wrap.querySelector("#bv-confirm-cancel").onclick = () => close(false);
+    wrap.querySelector("#bv-confirm-ok").onclick = () => close(true);
+    document.addEventListener("keydown", onKey);
+    document.body.appendChild(wrap);
+    setTimeout(() => { wrap.querySelector("#bv-confirm-ok").focus(); }, 15);
+  };
 
   // Cross-platform themed input modal (replaces window.prompt(), which returns null in Tauri WKWebView)
   window.bvPromptModal = function (title, message, defaultValue, onSubmit) {

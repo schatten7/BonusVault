@@ -1479,9 +1479,9 @@ function saveThemeAndApply() {
   }).saveThemeSettings(themeData);
 }
 function resetThemeToDefault() {
-  if (confirm('Reset to default green accent?')) {
+  window.bvConfirmModal('Reset Accent Color', 'Reset to default green accent?', () => {
     document.getElementById('accent-color').value = '#00ff9d';
-  }
+  }, null, { okLabel: 'Reset' });
 }
 
 // Display name only: bank records, IDs, spreadsheet tabs, and server functions keep their names.
@@ -1640,7 +1640,7 @@ html += `</section>`;
       }
 
       function resetThemeToDefault() {
-        if (confirm('Reset the main accent color to default green?')) {
+        window.bvConfirmModal('Reset Accent Color', 'Reset the main accent color to default green?', () => {
           const defaultColor = '#00ff9d';
           document.getElementById('accent-color').value = defaultColor;
 
@@ -1648,7 +1648,7 @@ html += `</section>`;
             applyAccentColor(defaultColor);
             showToast('Theme reset to default');
           }).saveThemeSettings({ accentColor: defaultColor });
-        }
+        }, null, { okLabel: 'Reset' });
       }
 
       function saveSettings() {
@@ -1715,9 +1715,10 @@ function publishAccountHistory(){
   google.script.run.withSuccessHandler(result=>{if(node)node.textContent=result.message||'Exported';showToast('Account History exported');}).withFailureHandler(e=>{if(node)node.textContent=e.message;showToast('Sheet export failed');}).syncAccountHistoryToSheet();
 }
 function pullAccountHistory(){
-  if(!confirm('Import Account History sheet edits into existing BonusVault accounts? The sheet values will replace the matching account-history fields, but tax income and transactions will stay unchanged.'))return;
-  const node=document.getElementById('history-sync-status');if(node)node.textContent='Importing...';
-  google.script.run.withSuccessHandler(result=>{if(node)node.textContent=result.message;loadData(()=>renderPage('reeligibility'));}).withFailureHandler(e=>{if(node)node.textContent=e.message;showToast('Sheet import failed');}).importAccountHistoryFromSheet();
+  window.bvConfirmModal('Import Account History', 'Import Account History sheet edits into existing BonusVault accounts? The sheet values will replace the matching account-history fields, but tax income and transactions will stay unchanged.', () => {
+    const node=document.getElementById('history-sync-status');if(node)node.textContent='Importing...';
+    google.script.run.withSuccessHandler(result=>{if(node)node.textContent=result.message;loadData(()=>renderPage('reeligibility'));}).withFailureHandler(e=>{if(node)node.textContent=e.message;showToast('Sheet import failed');}).importAccountHistoryFromSheet();
+  }, null, { okLabel: 'Import' });
 }
 
 function renderTransactions(c) {
@@ -1774,12 +1775,12 @@ function renderTransactions(c) {
     deleteBtn.style.fontSize = '12px';
     deleteBtn.onclick = (e) => {
       e.stopImmediatePropagation();
-      if (confirm('Delete this transaction?')) {
+      window.bvConfirmModal('Delete Transaction', 'Delete this transaction?', () => {
         google.script.run.withSuccessHandler(() => {
           showToast('Transaction deleted');
           checkAutoSatisfaction(true);
         }).deleteTransaction(txn.id);
-      }
+      }, null, { okLabel: 'Delete', danger: true });
     };
     tr.cells[5].appendChild(deleteBtn);
 
@@ -2447,23 +2448,22 @@ function populateAccountFormFromPlan(plan) {
 
       function deleteAccount() {
         if (!currentEditId) return;
-        if (confirm('Delete this account and ALL associated data (transactions, transfers, fees)? This cannot be undone.')) {
+        window.bvConfirmModal('Delete Account', 'Delete this account and ALL associated data (transactions, transfers, fees)? This cannot be undone.', () => {
           google.script.run.withSuccessHandler(() => {
             showToast('Account and all data deleted');
             closeAccModal();
             loadData(() => renderPage(currentPage));
           }).deleteAccount(currentEditId);
-        }
+        }, null, { okLabel: 'Delete Account', danger: true });
       }
 function deletePlanningEntry(id) {
   if (!id) return;
-  
-  if (confirm('Delete this Bonus Plan? This cannot be undone.')) {
+  window.bvConfirmModal('Delete Bonus Plan', 'Delete this Bonus Plan? This cannot be undone.', () => {
     google.script.run.withSuccessHandler(() => {
       showToast('Plan deleted');
       loadData(() => renderPage('planning'));
     }).deletePlanningEntry(id);
-  }
+  }, null, { okLabel: 'Delete Plan', danger: true });
 }
 
 function deleteCurrentItem() {
@@ -2603,32 +2603,32 @@ function saveTransaction() {
 }
 
       function resetData() {
-        const confirmed = confirm(
-          "⚠️ WARNING: This resets BonusVault account, transaction, planning and settings data stored in Apps Script. Google Sheets-backed Taxes and Portal Offers will remain intact.\n\n" +
-          "This action cannot be undone.\n\n" +
-          "Are you absolutely sure you want to continue?"
+        window.bvConfirmModal(
+          'Reset Profile Data?',
+          '⚠️ WARNING: This resets BonusVault account, transaction, planning and settings data for the active profile. A safety backup will be saved locally.\n\nThis action cannot be undone.\n\nAre you absolutely sure you want to continue?',
+          () => {
+            window.bvConfirmModal(
+              'Final Warning',
+              'This is your final warning.\n\nActive profile account/transaction data will be permanently reset. Do you still want to reset everything?',
+              () => {
+                google.script.run.withSuccessHandler((success) => {
+                  if (success) {
+                    showToast('Profile reset (safety backup saved locally). Reloading...');
+                    setTimeout(() => {
+                      location.reload();
+                    }, 1200);
+                  } else {
+                    showToast('Failed to reset data.');
+                  }
+                }).resetAllData();
+              },
+              null,
+              { okLabel: 'Reset Everything', danger: true }
+            );
+          },
+          null,
+          { okLabel: 'Continue', danger: true }
         );
-
-        if (!confirmed) return;
-
-        const doubleCheck = confirm(
-          "This is your final warning.\n\n" +
-          "Apps Script account/transaction data will be permanently reset. Your linked spreadsheet will NOT be cleared.\n\n" +
-          "Do you still want to reset everything?"
-        );
-
-        if (!doubleCheck) return;
-
-        google.script.run.withSuccessHandler((success) => {
-          if (success) {
-            showToast('Profile reset (safety backup saved locally). Reloading...');
-            setTimeout(() => {
-              location.reload();
-            }, 1200);
-          } else {
-            showToast('Failed to reset data.');
-          }
-        }).resetAllData();
       }
 
       function exportData() {
@@ -2665,34 +2665,39 @@ function saveTransaction() {
         const file = fileInput.files[0];
         if (!file) return;
 
-        if (!confirm('Import this backup into the active profile? A safety backup of your current data will be saved automatically first. Continue?')) {
-          fileInput.value = '';
-          return;
-        }
+        window.bvConfirmModal(
+          'Import Backup',
+          'Import this backup into the active profile? A safety backup of your current data will be saved automatically first. Continue?',
+          () => {
+            const reader = new FileReader();
+            reader.onload = function(e) {
+              try {
+                const data = JSON.parse(e.target.result);
 
-        const reader = new FileReader();
-        reader.onload = function(e) {
-          try {
-            const data = JSON.parse(e.target.result);
-
-            google.script.run.withSuccessHandler((result) => {
-              if (result && result.ok) {
-                const c = result.counts || {};
-                const detail = c.accounts !== undefined ? ` (${c.accounts} accounts, ${c.incomeEntries || 0} income, ${c.inbox || 0} screenshots)` : '';
-                showToast(`Backup restored${detail}. Reloading...`);
-                setTimeout(() => {
-                  location.reload();
-                }, 1400);
-              } else {
-                showToast('Import failed. Please check the file.');
+                google.script.run.withSuccessHandler((result) => {
+                  if (result && result.ok) {
+                    const c = result.counts || {};
+                    const detail = c.accounts !== undefined ? ` (${c.accounts} accounts, ${c.incomeEntries || 0} income, ${c.inbox || 0} screenshots)` : '';
+                    showToast(`Backup restored${detail}. Reloading...`);
+                    setTimeout(() => {
+                      location.reload();
+                    }, 1400);
+                  } else {
+                    showToast('Import failed. Please check the file.');
+                  }
+                }).withFailureHandler(err => showToast('Import failed: ' + err.message)).importAllData(data);
+              } catch (err) {
+                showToast('Invalid JSON file.');
               }
-            }).withFailureHandler(err => showToast('Import failed: ' + err.message)).importAllData(data);
-          } catch (err) {
-            showToast('Invalid JSON file.');
-          }
-        };
-        reader.readAsText(file);
-        fileInput.value = '';
+            };
+            reader.readAsText(file);
+            fileInput.value = '';
+          },
+          () => {
+            fileInput.value = '';
+          },
+          { okLabel: 'Import Backup' }
+        );
       }
           function closeTxnModal() { document.getElementById('txn-modal').style.display = 'none'; }
 
@@ -3091,12 +3096,12 @@ function renderMonthlyTransfers(c) {
       deleteBtn.style.fontSize = '12px';
       deleteBtn.onclick = (e) => {
         e.stopImmediatePropagation();
-        if (confirm('Delete this transfer?')) {
+        window.bvConfirmModal('Delete Transfer', 'Delete this transfer?', () => {
           google.script.run.withSuccessHandler(() => {
             showToast('Transfer deleted');
             loadData(() => renderPage('transfers'));
           }).deleteMonthlyTransfer(mt.id);
-        }
+        }, null, { okLabel: 'Delete', danger: true });
       };
       tr.cells[5].appendChild(deleteBtn);
 
@@ -3109,20 +3114,20 @@ function renderMonthlyTransfers(c) {
         const mt = monthlyTransfers.find(t => t.id === id);
         if (!mt) return;
 
-        if (confirm('Dismiss this overdue transfer?')) {
+        window.bvConfirmModal('Dismiss Overdue Transfer', 'Dismiss this overdue transfer?', () => {
           mt.overdueDismissed = true;
           google.script.run.withSuccessHandler(() => {
             showToast('Overdue transfer dismissed');
             loadData(() => renderPage('transfers'));
           }).updateMonthlyTransfer(mt);
-        }
+        }, null, { okLabel: 'Dismiss' });
       }
 
       function dismissOverdueFee(accId) {
         const acc = accounts.find(a => a.id === accId);
         if (!acc) return;
 
-        if (confirm('Dismiss this overdue fee? It will be removed from the overdue list and will not effect the current list.')) {
+        window.bvConfirmModal('Dismiss Overdue Fee', 'Dismiss this overdue fee? It will be removed from the overdue list and will not affect the current list.', () => {
           acc.feeOverdueDismissed = true;
           acc.feeOverdueDismissedDate = new Date().toLocaleDateString();
 
@@ -3130,7 +3135,7 @@ function renderMonthlyTransfers(c) {
             showToast('Overdue fee dismissed');
             loadData(() => renderPage('fees'));
           }).updateAccount(acc);
-        }
+        }, null, { okLabel: 'Dismiss' });
       }
 
 function getMissedDeadline(acc) {
@@ -3686,8 +3691,9 @@ function bvIncomeDuplicateKey(e){
 function bvIncomeDelete(id){
  const e=bvIncomeRows.find(x=>x.id===id);if(!e)return;
  const line=(e.bank||'Income')+' · '+bvMoney(e.amount)+' · '+e.status+' · '+(e.receivedDate||e.expectedDate||'No date');
- if(!confirm('Move this income event to Income Archive?\n\n'+line+'\n\nIt will disappear from the Taxes page and the linked spreadsheet income tab, and be excluded from totals. Its account and transaction will NOT be deleted. You can restore it from View Deleted / Restore.'))return;
- google.script.run.withSuccessHandler(res=>{showToast(res.message||'Archived');bvIncomeReload();if(bvShowArchived)bvIncomeArchivedLoad();}).withFailureHandler(err=>showToast('Delete failed: '+err.message)).deleteBonusVaultIncomeEntry(id);
+ window.bvConfirmModal('Archive Income Event','Move this income event to Income Archive?\n\n'+line+'\n\nIt will disappear from the Taxes page and the linked spreadsheet income tab, and be excluded from totals. Its account and transaction will NOT be deleted. You can restore it from View Deleted / Restore.',()=>{
+  google.script.run.withSuccessHandler(res=>{showToast(res.message||'Archived');bvIncomeReload();if(bvShowArchived)bvIncomeArchivedLoad();}).withFailureHandler(err=>showToast('Delete failed: '+err.message)).deleteBonusVaultIncomeEntry(id);
+ },null,{okLabel:'Archive',danger:true});
 }
 function bvIncomeArchivedToggle(){bvShowArchived=!bvShowArchived;const panel=document.getElementById('bv-income-archive');if(!panel)return;panel.style.display=bvShowArchived?'block':'none';const toggle=document.getElementById('bv-archive-toggle');if(toggle)toggle.setAttribute('aria-expanded',String(bvShowArchived));if(bvShowArchived){bvIncomeArchivedLoad();panel.scrollIntoView({behavior:'smooth',block:'nearest'});}}
 function bvIncomeArchivedLoad(){
@@ -3696,7 +3702,7 @@ function bvIncomeArchivedLoad(){
   panel.textContent='';const h=document.createElement('h3');h.textContent='Income Archive — deleted events';panel.appendChild(h);
   const p=document.createElement('p');p.style.cssText='color:var(--muted);margin:10px 0';p.textContent='Archived entries are excluded from income totals and still recoverable. Restoring returns the event to its original sheet.';panel.appendChild(p);
   if(!rows.length){const x=document.createElement('p');x.textContent='No archived events.';panel.appendChild(x);return;}
-  rows.forEach(e=>{const r=document.createElement('div');r.style.cssText='border-top:1px solid #333;padding:10px 0;display:flex;align-items:center;justify-content:space-between;gap:12px';const t=document.createElement('span');t.textContent=`${e.bank} · ${bvMoney(e.amount)} · ${e.tab} · deleted ${e.deletedAt}`;r.appendChild(t);const b=document.createElement('button');b.className='btn';b.textContent='Restore';b.onclick=()=>{if(!confirm('Restore this income event?'))return;google.script.run.withSuccessHandler(()=>{bvIncomeArchivedLoad();bvIncomeReload();}).withFailureHandler(err=>showToast('Restore failed: '+err.message)).restoreBonusVaultIncomeEntry(e.id);};r.appendChild(b);panel.appendChild(r);});
+  rows.forEach(e=>{const r=document.createElement('div');r.style.cssText='border-top:1px solid #333;padding:10px 0;display:flex;align-items:center;justify-content:space-between;gap:12px';const t=document.createElement('span');t.textContent=`${e.bank} · ${bvMoney(e.amount)} · ${e.tab} · deleted ${e.deletedAt}`;r.appendChild(t);const b=document.createElement('button');b.className='btn';b.textContent='Restore';b.onclick=()=>{window.bvConfirmModal('Restore Income Event','Restore this income event?',()=>{google.script.run.withSuccessHandler(()=>{bvIncomeArchivedLoad();bvIncomeReload();}).withFailureHandler(err=>showToast('Restore failed: '+err.message)).restoreBonusVaultIncomeEntry(e.id);},null,{okLabel:'Restore'});};r.appendChild(b);panel.appendChild(r);});
  }).withFailureHandler(err=>{panel.textContent='Cannot load archive: '+err.message;}).bvIncomeArchiveList();
 }
 function bvIncomeCategoryChange(selected){const tab=document.getElementById('bvi-tab').value;const cats=tab==='Bonuses & Referrals'?bvCats.slice(0,4):bvCats.slice(4);document.getElementById('bvi-cat').innerHTML=bvOption(cats,selected||cats[0]);}
@@ -3772,14 +3778,16 @@ function bvShowUntracked(){
 }
 function bvMissingIncomePrefill(id,kind){
  const item=bvMissingIncomeItems().find(x=>x.id===id&&x.kind===kind);if(!item)return;
+ const openForm=()=>{bvIncomeEdit();const val=(key,v)=>{const e=document.getElementById('bvi-'+key);if(e)e.value=v||'';};
+ val('account',item.id);val('tab','Bonuses & Referrals');bvIncomeCategoryChange(item.category);val('bank',item.bank);val('amount',item.amount);val('status',item.received?'Received':'Expected');val('received',item.receivedDate);val('expected',item.expectedDate);val('notes',item.notes);bvIncomeStatusChange();bvIncomeDateChange();bvgSyncIncome();};
  // Inform users that a manually created row might already exist without a link.
  const possible=bvIncomeRows.filter(e=>!e.accountId && Math.abs(Number(e.amount)-item.amount)<0.01 && ((e.bank||'').toLowerCase().includes(item.bank.toLowerCase()) || (item.bank||'').toLowerCase().includes((e.bank||'').toLowerCase())));
  if(possible.length){
   const examples=possible.slice(0,5).map(e=>e.bank+' · '+bvMoney(e.amount)+' · '+(e.receivedDate||e.expectedDate||'no date')).join('\n');
-  if(!confirm('Potentially matching unlinked income events already exist:\n'+examples+'\n\nClick OK only if you want to review a NEW income event. Cancel to link/edit the existing event instead.'))return;
+  window.bvConfirmModal('Possible Matching Income Events','Potentially matching unlinked income events already exist:\n'+examples+'\n\nContinue only if you want to review a NEW income event. Cancel to link/edit the existing event instead.',openForm,null,{okLabel:'Review New Event'});
+  return;
  }
- bvIncomeEdit();const val=(key,v)=>{const e=document.getElementById('bvi-'+key);if(e)e.value=v||'';};
- val('account',item.id);val('tab','Bonuses & Referrals');bvIncomeCategoryChange(item.category);val('bank',item.bank);val('amount',item.amount);val('status',item.received?'Received':'Expected');val('received',item.receivedDate);val('expected',item.expectedDate);val('notes',item.notes);bvIncomeStatusChange();bvIncomeDateChange();bvgSyncIncome();
+ openForm();
 }
 
 // Income links are checked against the actual Google Sheets ledger, not account bonus totals.
@@ -3851,8 +3859,8 @@ function bvPortalSave(){
  google.script.run.withSuccessHandler(()=>{b.disabled=false;bvPortalClose();loadData(()=>renderPage('accounts'));showToast('Portal offer saved');}).withFailureHandler(e=>{b.disabled=false;document.getElementById('bvp-error').textContent=e.message;bvgOpen('portal','terms');}).saveBonusVaultPortalOffer(x);
 }
 function bvPortalRefresh(){loadData(()=>renderPage('accounts'));}
-function bvPortalDelete(id){if(!confirm('Archive this portal offer? Taxable-income events and bank accounts are NOT deleted. Linked tax entries must be relinked first.'))return;google.script.run.withSuccessHandler(()=>{bvPortalClose();bvPortalRefresh();}).withFailureHandler(e=>document.getElementById('bvp-error').textContent=e.message).deleteBonusVaultPortalOffer(id);}
-function bvPortalConvert(id){const a=accounts.find(x=>x.id===id);if(!a)return;const ask=typeof window.bvPromptModal==='function'?window.bvPromptModal:(t,m,v,cb)=>{const r=prompt(m,v);if(r)cb(r);};ask('Convert to Portal Offer','Portal name (e.g. Swagbucks):',(a.bank||'').split(/\s*[-–]\s*/)[0],portal=>{if(!portal||!portal.trim())return;ask('Convert to Portal Offer','Bank offer (e.g. Chime Checking):',a.bank||'',bankOffer=>{if(!bankOffer||!bankOffer.trim())return;if(!confirm('Create a portal offer from this legacy record? Its original account, transactions and income links will be retained for reference. The new offer will NOT automatically create or duplicate an income event.'))return;google.script.run.withSuccessHandler(()=>{bvPortalRefresh();showToast('Legacy account converted. Review income linking.');}).withFailureHandler(e=>showToast('Conversion failed: '+e.message)).convertLegacyAccountToPortal(id,portal.trim(),bankOffer.trim());});});}
+function bvPortalDelete(id){window.bvConfirmModal('Archive Portal Offer','Archive this portal offer? Taxable-income events and bank accounts are NOT deleted. Linked tax entries must be relinked first.',()=>{google.script.run.withSuccessHandler(()=>{bvPortalClose();bvPortalRefresh();}).withFailureHandler(e=>document.getElementById('bvp-error').textContent=e.message).deleteBonusVaultPortalOffer(id);},null,{okLabel:'Archive',danger:true});}
+function bvPortalConvert(id){const a=accounts.find(x=>x.id===id);if(!a)return;const ask=typeof window.bvPromptModal==='function'?window.bvPromptModal:(t,m,v,cb)=>{const r=prompt(m,v);if(r)cb(r);};ask('Convert to Portal Offer','Portal name (e.g. Swagbucks):',(a.bank||'').split(/\s*[-–]\s*/)[0],portal=>{if(!portal||!portal.trim())return;ask('Convert to Portal Offer','Bank offer (e.g. Chime Checking):',a.bank||'',bankOffer=>{if(!bankOffer||!bankOffer.trim())return;window.bvConfirmModal('Convert to Portal Offer','Create a portal offer from this legacy record? Its original account, transactions and income links will be retained for reference. The new offer will NOT automatically create or duplicate an income event.',()=>{google.script.run.withSuccessHandler(()=>{bvPortalRefresh();showToast('Legacy account converted. Review income linking.');}).withFailureHandler(e=>showToast('Conversion failed: '+e.message)).convertLegacyAccountToPortal(id,portal.trim(),bankOffer.trim());},null,{okLabel:'Convert'});});});}
 
 function bvPortalLinkExisting(id){
  const p=portalOffers.find(x=>x.id===id);if(!p)return;
@@ -3874,9 +3882,10 @@ function bvPortalIncome(id){
  // Income page loads asynchronously. Use its existing ledger load handler instead of timing.
  const check=()=>{const b=document.getElementById('bv-income-modal');if(!b)return;bvIncomeEdit();const matches=bvIncomeRows.filter(e=>e.accountId===p.id);
  if(matches.length){bvIncomeEdit(matches[0].id);showToast('Editing the already-linked income event');return;}
+ const finish=()=>{document.getElementById('bvi-account').value=p.id;document.getElementById('bvi-tab').value='Bonuses & Referrals';bvIncomeCategoryChange(p.category);document.getElementById('bvi-bank').value=p.portal+' for '+p.bankOffer;document.getElementById('bvi-amount').value=p.amount;document.getElementById('bvi-status').value=p.status;document.getElementById('bvi-received').value=p.receivedDate;document.getElementById('bvi-expected').value=p.expectedDate;document.getElementById('bvi-form').value=p.taxForm==='Other'?bvOtherTaxFormLabel:p.taxForm;document.getElementById('bvi-notes').value=(p.terms?p.terms+' | ':'')+p.notes;bvIncomeStatusChange();bvIncomeDateChange();bvgSyncIncome();};
  const candidates=bvIncomeRows.filter(e=>['Portal bonus','Referral bonus (portal)'].includes(e.category)&&Math.abs(e.amount-p.amount)<0.01&&((e.bank||'').toLowerCase().includes(p.portal.toLowerCase())||(e.notes||'').toLowerCase().includes(p.bankOffer.toLowerCase())));
- if(candidates.length){const list=candidates.slice(0,5).map(e=>e.id+' — '+e.bank+' '+bvMoney(e.amount)).join('\n');if(confirm('Possible existing income event(s) found:\n'+list+'\n\nCancel to review them instead of creating a duplicate?')){document.getElementById('bv-income-modal').style.display='none';return;}}
- document.getElementById('bvi-account').value=p.id;document.getElementById('bvi-tab').value='Bonuses & Referrals';bvIncomeCategoryChange(p.category);document.getElementById('bvi-bank').value=p.portal+' for '+p.bankOffer;document.getElementById('bvi-amount').value=p.amount;document.getElementById('bvi-status').value=p.status;document.getElementById('bvi-received').value=p.receivedDate;document.getElementById('bvi-expected').value=p.expectedDate;document.getElementById('bvi-form').value=p.taxForm==='Other'?bvOtherTaxFormLabel:p.taxForm;document.getElementById('bvi-notes').value=(p.terms?p.terms+' | ':'')+p.notes;bvIncomeStatusChange();bvIncomeDateChange();bvgSyncIncome();};
+ if(candidates.length){const list=candidates.slice(0,5).map(e=>e.id+' — '+e.bank+' '+bvMoney(e.amount)).join('\n');window.bvConfirmModal('Possible Duplicate Income Event','Possible existing income event(s) found:\n'+list+'\n\nCancel to review them instead of creating a duplicate.',finish,()=>{document.getElementById('bv-income-modal').style.display='none';},{okLabel:'Create New Anyway',cancelLabel:'Review Existing'});return;}
+ finish();};
  // After renderTaxes, asynchronously retrieving income rows needs a success handler.
  google.script.run.withSuccessHandler(data=>{bvIncomeRows=data.entries||[];check();}).withFailureHandler(e=>showToast('Income ledger unavailable: '+e.message)).getBonusVaultIncomeEntries();
 }

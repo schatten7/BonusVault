@@ -2051,13 +2051,16 @@ fn dispatch_rpc_unlocked(pid: &str, _cfg: &AppConfig, _fn_name: &str, args: &[Va
 }
 
 #[tauri::command]
-fn bv_rpc(
+async fn bv_rpc(
     state: State<'_, AppState>,
     app: AppHandle,
     fn_name: String,
     args: Vec<Value>,
 ) -> Result<Value, String> {
-    dispatch_rpc(&state, &app, &fn_name, &args)
+    let state_owned = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || dispatch_rpc(&state_owned, &app, &fn_name, &args))
+        .await
+        .map_err(|e| format!("RPC worker failed: {e}"))?
 }
 
 fn serve_bvimg_response(uri: &tauri::http::Uri) -> tauri::http::Response<Vec<u8>> {
