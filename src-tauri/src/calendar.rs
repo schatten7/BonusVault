@@ -661,7 +661,16 @@ pub fn write_ics(events: &[CalendarEvent], out_path: &Path, calendar_name: &str)
     write_ics_with_custom(events, &[], &empty, out_path, calendar_name)
 }
 
+fn custom_event_fingerprint(ev: &Value) -> (String, String) {
+    (
+        as_str(ev, "title").trim().to_lowercase(),
+        as_str(ev, "date").trim().to_string(),
+    )
+}
+
 /// Merge newly captured custom events into `store["customCalendarEvents"]` without losing older ones.
+/// Deduplicates by `id`/`uid` AND normalized `(title, date)` so importing the same event
+/// from both `.ics` and Apple Calendar never creates duplicates.
 pub fn merge_captured_custom_events(store: &mut Value, captured: &[Value]) -> usize {
     if captured.is_empty() {
         return 0;
@@ -673,15 +682,27 @@ pub fn merge_captured_custom_events(store: &mut Value, captured: &[Value]) -> us
     let mut added_or_updated = 0usize;
     for cev in captured {
         let id = as_str(cev, "id");
-        if id.is_empty() {
+        let fp = custom_event_fingerprint(cev);
+        if id.is_empty() && fp.0.is_empty() {
             continue;
         }
-        if let Some(existing) = arr.iter_mut().find(|x| as_str(x, "id") == id) {
+        let match_idx = arr.iter().position(|x| {
+            (!id.is_empty() && as_str(x, "id") == id)
+                || (!fp.0.is_empty() && !fp.1.is_empty() && custom_event_fingerprint(x) == fp)
+        });
+        if let Some(idx) = match_idx {
+            let existing = &mut arr[idx];
+            let ex_notes = as_str(existing, "notes");
+            let new_notes = as_str(cev, "notes");
             if as_str(existing, "title") != as_str(cev, "title")
                 || as_str(existing, "date") != as_str(cev, "date")
-                || as_str(existing, "notes") != as_str(cev, "notes")
+                || (new_notes.len() > ex_notes.len() && !new_notes.trim().is_empty())
             {
-                *existing = cev.clone();
+                let mut merged = cev.clone();
+                if new_notes.trim().is_empty() && !ex_notes.trim().is_empty() {
+                    merged["notes"] = json!(ex_notes);
+                }
+                *existing = merged;
                 added_or_updated += 1;
             }
         } else {
@@ -723,10 +744,29 @@ pub fn merge_captured_user_notes(store: &mut Value, notes: &BTreeMap<String, Str
     changed
 }
 
+#[cfg(target_os = "macos")]
+fn applescript_str_expr(s: &str) -> String {
+    let cleaned = s.replace('\r', "");
+    let escaped_parts: Vec<String> = cleaned
+        .split('\n')
+        .map(|part| {
+            let e = part.replace('\\', "\\\\").replace('"', "\\\"");
+            format!("\"{e}\"")
+        })
+        .collect();
+    if escaped_parts.is_empty() {
+        "\"\"".to_string()
+    } else {
+        escaped_parts.join(" & linefeed & ")
+    }
+}
+
 /// Non-destructive in-place Apple Calendar sync (macOS only):
-/// - Reads every existing event from matching writable calendar(s).
-/// - Captures ALL user-added events & extra notes on BonusVault-managed events (never deletes user events!).
-/// - Updates existing BonusVault-managed events in place, deletes only stale managed (or legacy `BonusVault *:`) events, and creates new ones.
+/// - Processes EVERY writable calendar matching `calendar_name`.
+/// - Deduplicates duplicate BonusVault-managed events by `bv_uid` (keeping 1, deleting extras).
+/// - Deduplicates captured custom events by normalized `(title, date)`.
+/// - Uses real AppleScript `linefeed` newlines in event descriptions.
+/// - Never deletes or overwrites any user-added event!
 #[cfg(target_os = "macos")]
 pub fn sync_apple_calendar_safe(
     events: &[CalendarEvent],
@@ -736,15 +776,10 @@ pub fn sync_apple_calendar_safe(
     use chrono::Datelike;
     use std::process::Command;
 
-    let esc_as = |s: &str| {
-        s.replace('\\', "\\\\")
-            .replace('"', "\\\"")
-            .replace('\r', "")
-            .replace('\n', "\\n")
-    };
-    let cal_esc = esc_as(calendar_name);
+    let esc_single = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+    let cal_esc = esc_single(calendar_name);
 
-    // Step 1: Ensure calendar exists & read all existing events using ASCII unit/record separators.
+    // Step 1: Ensure at least one calendar exists & read all events from ALL matching writable calendars.
     let read_script = format!(
         r#"set US to ASCII character 31
 set RS to ASCII character 30
@@ -760,36 +795,39 @@ tell application "Calendar"
     set end of targetCals to newCal
   end if
   set out to ""
-  set targetCal to item 1 of targetCals
-  repeat with e in (events of targetCal)
-    set evUid to ""
-    try
-      set evUid to uid of e as string
-    end try
-    set evSum to ""
-    try
-      set evSum to summary of e as string
-    end try
-    set evDesc to ""
-    try
-      set evDesc to description of e as string
-    end try
-    if evDesc is "missing value" then set evDesc to ""
-    set evAllDay to "false"
-    try
-      if allday event of e then set evAllDay to "true"
-    end try
-    set sd to start date of e
-    set y1 to year of sd as integer
-    set m1 to (month of sd as integer)
-    set d1 to day of sd as integer
-    set ed to end date of e
-    set y2 to year of ed as integer
-    set m2 to (month of ed as integer)
-    set d2 to day of ed as integer
-    set out to out & evUid & US & evSum & US & evDesc & US & evAllDay & US & y1 & "-" & m1 & "-" & d1 & US & y2 & "-" & m2 & "-" & d2 & RS
+  set calIdx to 0
+  repeat with targetCal in targetCals
+    set calIdx to calIdx + 1
+    repeat with e in (events of targetCal)
+      set evUid to ""
+      try
+        set evUid to uid of e as string
+      end try
+      set evSum to ""
+      try
+        set evSum to summary of e as string
+      end try
+      set evDesc to ""
+      try
+        set evDesc to description of e as string
+      end try
+      if evDesc is "missing value" then set evDesc to ""
+      set evAllDay to "false"
+      try
+        if allday event of e then set evAllDay to "true"
+      end try
+      set sd to start date of e
+      set y1 to year of sd as integer
+      set m1 to (month of sd as integer)
+      set d1 to day of sd as integer
+      set ed to end date of e
+      set y2 to year of ed as integer
+      set m2 to (month of ed as integer)
+      set d2 to day of ed as integer
+      set out to out & calIdx & US & evUid & US & evSum & US & evDesc & US & evAllDay & US & y1 & "-" & m1 & "-" & d1 & US & y2 & "-" & m2 & "-" & d2 & RS
+    end repeat
   end repeat
-  return out
+  return (count of targetCals as string) & RS & out
 end tell"#
     );
 
@@ -816,7 +854,6 @@ end tell"#
         ..Default::default()
     };
 
-    // Seed merged user notes from store first
     for (k, v) in existing_user_notes {
         if let Some(s) = v.as_str() {
             if !s.trim().is_empty() {
@@ -825,8 +862,18 @@ end tell"#
         }
     }
 
-    let mut existing_managed_apple_uid: HashMap<String, String> = HashMap::new(); // bv_uid -> apple_uid
-    let mut apple_uids_to_delete: Vec<String> = Vec::new();
+    let mut recs = raw_listing.split('\u{001e}');
+    let cal_count: usize = recs
+        .next()
+        .and_then(|s| s.trim().parse::<usize>().ok())
+        .unwrap_or(1)
+        .max(1);
+
+    // Per-calendar tracking: cal_idx (1-based) -> (managed map, delete list)
+    let mut existing_managed_by_cal: HashMap<usize, HashMap<String, String>> = HashMap::new();
+    let mut deletes_by_cal: HashMap<usize, Vec<String>> = HashMap::new();
+    let mut seen_custom_fps: std::collections::HashSet<(String, String)> =
+        std::collections::HashSet::new();
     let ts = now_iso();
 
     let parse_ymd = |s: &str| -> String {
@@ -843,57 +890,66 @@ end tell"#
         String::new()
     };
 
-    for rec in raw_listing.split('\u{001e}') {
+    for rec in recs {
         let rec = rec.trim();
         if rec.is_empty() {
             continue;
         }
         let cols: Vec<&str> = rec.split('\u{001f}').collect();
-        if cols.len() < 6 {
+        if cols.len() < 7 {
             continue;
         }
-        let apple_uid = cols[0].trim().to_string();
-        let summary = cols[1].to_string();
-        let desc = cols[2].to_string();
-        let all_day = cols[3].trim() == "true";
-        let start_iso = parse_ymd(cols[4]);
-        let end_iso = parse_ymd(cols[5]);
+        let cal_idx: usize = cols[0].trim().parse::<usize>().unwrap_or(1).max(1);
+        let apple_uid = cols[1].trim().to_string();
+        let summary = cols[2].to_string();
+        let desc = cols[3].to_string();
+        let all_day = cols[4].trim() == "true";
+        let start_iso = parse_ymd(cols[5]);
+        let end_iso = parse_ymd(cols[6]);
 
         if let Some(bv_uid) = extract_bv_uid(&desc) {
             let base_ref = desired_by_uid.get(bv_uid.as_str()).map(|e| e.notes.as_str());
             let extra = extract_user_notes(&desc, base_ref);
             if !extra.is_empty() {
-                result.user_notes.insert(bv_uid.clone(), extra);
+                result.user_notes.entry(bv_uid.clone()).or_insert(extra);
             }
             if desired_by_uid.contains_key(bv_uid.as_str()) {
-                existing_managed_apple_uid.insert(bv_uid, apple_uid);
+                let cal_map = existing_managed_by_cal.entry(cal_idx).or_default();
+                if cal_map.contains_key(&bv_uid) {
+                    // Duplicate copy of the same BonusVault event — remove the extra!
+                    deletes_by_cal.entry(cal_idx).or_default().push(apple_uid);
+                    result.removed_managed += 1;
+                } else {
+                    cal_map.insert(bv_uid, apple_uid);
+                }
             } else {
-                apple_uids_to_delete.push(apple_uid);
+                deletes_by_cal.entry(cal_idx).or_default().push(apple_uid);
                 result.removed_managed += 1;
             }
         } else if is_legacy_bv_title(&summary) {
-            // Safely replace old unmarked "BonusVault DD: ..." events during upgrade
-            apple_uids_to_delete.push(apple_uid);
+            deletes_by_cal.entry(cal_idx).or_default().push(apple_uid);
             result.removed_managed += 1;
         } else if !summary.trim().is_empty() && !start_iso.is_empty() {
-            // User-added event! Never delete — capture for cloud sync!
-            result.custom_events.push(json!({
-                "id": apple_uid,
-                "uid": apple_uid,
-                "title": summary.trim(),
-                "date": start_iso,
-                "endDate": end_iso,
-                "allDay": all_day,
-                "startTime": "",
-                "endTime": "",
-                "notes": desc.trim(),
-                "source": "apple-calendar",
-                "updatedAt": ts
-            }));
+            let fp = (summary.trim().to_lowercase(), start_iso.clone());
+            if seen_custom_fps.insert(fp) {
+                result.custom_events.push(json!({
+                    "id": apple_uid,
+                    "uid": apple_uid,
+                    "title": summary.trim(),
+                    "date": start_iso,
+                    "endDate": end_iso,
+                    "allDay": all_day,
+                    "startTime": "",
+                    "endTime": "",
+                    "notes": desc.trim(),
+                    "source": "apple-calendar",
+                    "updatedAt": ts
+                }));
+            }
         }
     }
 
-    // Step 2: Apply ONLY targeted deletes, in-place updates, and new creates (NO `delete events`!)
+    // Step 2: Apply targeted deletes, in-place updates, and new creates per matching calendar (NO `delete events`!)
     let mut lines = vec![
         "tell application \"Calendar\"".to_string(),
         "  set targetCals to {}".to_string(),
@@ -903,63 +959,75 @@ end tell"#
         "    end if".to_string(),
         "  end repeat".to_string(),
         "  if (count of targetCals) is 0 then return 0".to_string(),
-        "  set targetCal to item 1 of targetCals".to_string(),
-        "  tell targetCal".to_string(),
     ];
 
-    for au in &apple_uids_to_delete {
-        lines.push(format!("    try"));
-        lines.push(format!("      delete (first event whose uid is \"{}\")", esc_as(au)));
-        lines.push(format!("    end try"));
-    }
+    for cal_idx in 1..=cal_count {
+        lines.push(format!("  if (count of targetCals) >= {cal_idx} then"));
+        lines.push(format!("    tell item {cal_idx} of targetCals"));
 
-    for ev in events {
-        let Some(d) = parse_day(&ev.date) else { continue };
-        let extra = result.user_notes.get(&ev.uid).map(String::as_str).unwrap_or("");
-        let full_desc = esc_as(&compose_description(&ev.notes, extra, &ev.uid));
-        let title = esc_as(&ev.title);
-
-        if let Some(au) = existing_managed_apple_uid.get(&ev.uid) {
-            lines.extend([
-                "    set startDate to current date".to_string(),
-                format!("    set year of startDate to {}", d.year()),
-                format!("    set month of startDate to {}", d.month()),
-                format!("    set day of startDate to {}", d.day()),
-                "    set hours of startDate to 9".to_string(),
-                "    set minutes of startDate to 0".to_string(),
-                "    set seconds of startDate to 0".to_string(),
-                "    set endDate to startDate + (30 * minutes)".to_string(),
-                "    try".to_string(),
-                format!("      set existingEv to first event whose uid is \"{}\"", esc_as(au)),
-                format!("      set summary of existingEv to \"{title}\""),
-                format!("      set description of existingEv to \"{full_desc}\""),
-                "      set start date of existingEv to startDate".to_string(),
-                "      set end date of existingEv to endDate".to_string(),
-                "    end try".to_string(),
-            ]);
-            result.updated += 1;
-        } else {
-            lines.extend([
-                "    set startDate to current date".to_string(),
-                format!("    set year of startDate to {}", d.year()),
-                format!("    set month of startDate to {}", d.month()),
-                format!("    set day of startDate to {}", d.day()),
-                "    set hours of startDate to 9".to_string(),
-                "    set minutes of startDate to 0".to_string(),
-                "    set seconds of startDate to 0".to_string(),
-                "    set endDate to startDate + (30 * minutes)".to_string(),
-                format!("    set newEv to make new event at end with properties {{summary:\"{title}\", description:\"{full_desc}\", start date:startDate, end date:endDate, allday event:false}}"),
-                "    tell newEv".to_string(),
-                "      make new display alarm at end with properties {trigger interval:0}".to_string(),
-                "      make new display alarm at end with properties {trigger interval:-1440}".to_string(),
-                "    end tell".to_string(),
-            ]);
-            result.added += 1;
+        if let Some(dels) = deletes_by_cal.get(&cal_idx) {
+            for au in dels {
+                lines.push("      try".to_string());
+                lines.push(format!("        delete (first event whose uid is \"{}\")", esc_single(au)));
+                lines.push("      end try".to_string());
+            }
         }
+
+        let cal_map = existing_managed_by_cal.get(&cal_idx);
+        for ev in events {
+            let Some(d) = parse_day(&ev.date) else { continue };
+            let extra = result.user_notes.get(&ev.uid).map(String::as_str).unwrap_or("");
+            let full_desc_expr = applescript_str_expr(&compose_description(&ev.notes, extra, &ev.uid));
+            let title_expr = applescript_str_expr(&ev.title);
+
+            if let Some(au) = cal_map.and_then(|m| m.get(&ev.uid)) {
+                lines.extend([
+                    "      set startDate to current date".to_string(),
+                    format!("      set year of startDate to {}", d.year()),
+                    format!("      set month of startDate to {}", d.month()),
+                    format!("      set day of startDate to {}", d.day()),
+                    "      set hours of startDate to 9".to_string(),
+                    "      set minutes of startDate to 0".to_string(),
+                    "      set seconds of startDate to 0".to_string(),
+                    "      set endDate to startDate + (30 * minutes)".to_string(),
+                    "      try".to_string(),
+                    format!("        set existingEv to first event whose uid is \"{}\"", esc_single(au)),
+                    format!("        set summary of existingEv to {title_expr}"),
+                    format!("        set description of existingEv to {full_desc_expr}"),
+                    "        set start date of existingEv to startDate".to_string(),
+                    "        set end date of existingEv to endDate".to_string(),
+                    "      end try".to_string(),
+                ]);
+                if cal_idx == 1 {
+                    result.updated += 1;
+                }
+            } else {
+                lines.extend([
+                    "      set startDate to current date".to_string(),
+                    format!("      set year of startDate to {}", d.year()),
+                    format!("      set month of startDate to {}", d.month()),
+                    format!("      set day of startDate to {}", d.day()),
+                    "      set hours of startDate to 9".to_string(),
+                    "      set minutes of startDate to 0".to_string(),
+                    "      set seconds of startDate to 0".to_string(),
+                    "      set endDate to startDate + (30 * minutes)".to_string(),
+                    format!("      set newEv to make new event at end with properties {{summary:{title_expr}, description:{full_desc_expr}, start date:startDate, end date:endDate, allday event:false}}"),
+                    "      tell newEv".to_string(),
+                    "        make new display alarm at end with properties {trigger interval:0}".to_string(),
+                    "        make new display alarm at end with properties {trigger interval:-1440}".to_string(),
+                    "      end tell".to_string(),
+                ]);
+                if cal_idx == 1 {
+                    result.added += 1;
+                }
+            }
+        }
+
+        lines.push("    end tell".to_string());
+        lines.push("  end if".to_string());
     }
 
     lines.extend([
-        "  end tell".to_string(),
         "  try".to_string(),
         "    reload calendars".to_string(),
         "  end try".to_string(),
@@ -1167,6 +1235,28 @@ END:VCALENDAR\r\n";
         assert_eq!(parsed.custom_events.len(), 1);
         assert_eq!(parsed.custom_events[0]["title"], "Call bank, ask about waiver");
         assert_eq!(parsed.custom_events[0]["date"], "2026-06-20");
+    }
+
+    #[test]
+    fn dedupes_custom_events_by_title_and_date() {
+        let mut st = json!({
+            "customCalendarEvents": [{
+                "id": "apple-uid-1",
+                "title": "Call bank branch",
+                "date": "2026-06-20",
+                "notes": ""
+            }]
+        });
+        let incoming = vec![json!({
+            "id": "ics-uid-99",
+            "title": "call bank branch",
+            "date": "2026-06-20",
+            "notes": "Ask about waiver"
+        })];
+        let changed = merge_captured_custom_events(&mut st, &incoming);
+        assert_eq!(changed, 1);
+        assert_eq!(st["customCalendarEvents"].as_array().unwrap().len(), 1);
+        assert_eq!(st["customCalendarEvents"][0]["notes"], "Ask about waiver");
     }
 
     #[test]
