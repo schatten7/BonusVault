@@ -63,7 +63,7 @@ Open **Settings → Calendar & Google Calendar Alerts**:
 
 ## Optional iPhone / iPad Companion (Scriptable)
 
-See [mobile/README.md](mobile/README.md) for the 3-minute setup guide using the free **Scriptable** app and iCloud Drive. Both the offline mobile app (`BonusVault-App.html`) and the Share Sheet script (`BonusVault Share.js`) read your live profile list dynamically — zero hardcoded names.
+See [mobile/README.md](mobile/README.md) for the 3-minute setup guide using the included Apple-signed **[BonusVault Share.shortcut](mobile/BonusVault%20Share.shortcut)** (zero Scriptable required for screenshots!) and the optional free **Scriptable** offline app. Everything reads your live profile list dynamically — zero hardcoded names.
 
 ---
 

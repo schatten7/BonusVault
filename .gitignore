@@ -3,6 +3,7 @@ BonusVault.app/
 ai_studio_handoff/
 desktop/
 *.shortcut
+!mobile/BonusVault Share.shortcut
 *.plist
 
 # Build artifacts
