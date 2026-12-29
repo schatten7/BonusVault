@@ -1,0 +1,4118 @@
+/* ============================================================================
+   BonusVault Desktop Enhancements (original theme, fonts & colors preserved)
+   - Frosted-glass right-click / two-finger tap Context Menu on table rows
+   - Double-click any row to edit; subtle "⋯" trigger replaces noisy buttons
+   - Compact / All Columns toggle (no horizontal scrolling) + expandable Details
+   - Search trigger + ⌘K Command Palette
+   - Local Spreadsheet File wording
+   ============================================================================ */
+(function () {
+  const COMPACT_COLS = {
+    taxes: [0, 2, 7, 8, 9, 10, 14], // Received date, Bank/Portal, Category, Amount, Status, Tax Year, Actions
+    reeligibility: [0, 1, 2, 5, 9], // Account, Status, Opened, Re-eligible Date, Actions
+    planning: [1, 2, 3, 5, 14], // Bank, Bonus Amount, Open Date, Close Date, Actions
+  };
+
+  let bvTableModes = { taxes: "compact", reeligibility: "compact", planning: "compact" };
+  let bvCmdkItems = [];
+  let bvCmdkIndex = 0;
+  let activeCtxMenu = null;
+  let bvInboxItems = [];
+  let bvInboxOpen = false;
+  let bvInboxFilter = "all"; // pending | completed | all
+  let bvInboxSearch = "";
+  let bvInboxAccountFilter = "all"; // all | unassigned | <accountId>
+  let bvInboxCounts = {};
+  let bvCountsLoaded = false;
+  let bvActiveShotPicker = null;
+  let bvCardScale = 1;
+  let bvCardScaleLoaded = false;
+
+  function activePage() {
+    if (bvInboxOpen) return "inbox";
+    return typeof currentPage !== "undefined" ? currentPage : "dashboard";
+  }
+
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+
+  // --- Frosted-Glass Context Menu ---
+  function closeCtxMenu() {
+    if (activeCtxMenu) { activeCtxMenu.remove(); activeCtxMenu = null; }
+  }
+
+  document.addEventListener("click", closeCtxMenu);
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeCtxMenu(); });
+  window.addEventListener("resize", closeCtxMenu);
+  window.addEventListener("scroll", closeCtxMenu, true);
+
+  function showCtxMenu(x, y, items) {
+    closeCtxMenu();
+    if (!items.length) return;
+    const menu = document.createElement("div");
+    menu.className = "bv-ctx-menu";
+    items.forEach((it) => {
+      if (it === "---") {
+        const sep = document.createElement("div");
+        sep.className = "bv-ctx-sep";
+        menu.appendChild(sep);
+        return;
+      }
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "bv-ctx-item" + (it.danger ? " danger" : "");
+      btn.innerHTML = `<span>${esc(it.label)}</span>${it.shortcut ? `<span class="bv-ctx-shortcut">${esc(it.shortcut)}</span>` : ""}`;
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        closeCtxMenu();
+        it.action();
+      };
+      menu.appendChild(btn);
+    });
+    document.body.appendChild(menu);
+
+    // Keep menu inside viewport
+    const r = menu.getBoundingClientRect();
+    const px = Math.min(x, window.innerWidth - r.width - 12);
+    const py = Math.min(y, window.innerHeight - r.height - 12);
+    menu.style.left = Math.max(8, px) + "px";
+    menu.style.top = Math.max(8, py) + "px";
+    activeCtxMenu = menu;
+  }
+
+  function toggleRowDetails(tr, table, keepCols, headerLabels) {
+    const next = tr.nextElementSibling;
+    if (next && next.classList.contains("bv-dt-detail-row")) {
+      next.remove();
+      return;
+    }
+    const cells = Array.from(tr.children);
+    const detail = document.createElement("tr");
+    detail.className = "bv-dt-detail-row";
+    const td = document.createElement("td");
+    td.colSpan = keepCols ? keepCols.length : cells.length;
+    const items = [];
+    cells.forEach((c, idx) => {
+      const hidden = keepCols && !keepCols.includes(idx);
+      if (hidden && idx < headerLabels.length - 1) {
+        const val = c.textContent.trim();
+        if (val && val !== "—") {
+          items.push(`<div class="bv-dt-detail-item"><span>${esc(headerLabels[idx])}</span><strong>${esc(val)}</strong></div>`);
+        }
+      }
+    });
+    td.innerHTML = items.length
+      ? `<div class="bv-dt-detail-grid">${items.join("")}</div>`
+      : `<span style="color:var(--muted);font-size:12.5px;">No extra details for this row.</span>`;
+    detail.appendChild(td);
+    tr.insertAdjacentElement("afterend", detail);
+  }
+
+  function buildRowActions(tr, table, page) {
+    const cells = Array.from(tr.children);
+    const actionCell = cells[cells.length - 1];
+    const buttons = actionCell ? Array.from(actionCell.querySelectorAll("button")).filter((b) => !b.classList.contains("bv-row-menu-btn") && !b.classList.contains("bv-dt-expand-btn")) : [];
+    const findBtn = (label) => buttons.find((b) => b.textContent.trim().toLowerCase().includes(label));
+
+    const editBtn = findBtn("edit");
+    const dupBtn = findBtn("duplicate");
+    const createBtn = findBtn("create account");
+    const delBtn = findBtn("delete");
+
+    const headers = Array.from(table.querySelectorAll("thead th"));
+    const headerLabels = headers.map((th) => th.textContent.trim() || "Actions");
+    const isCompact = COMPACT_COLS[page] && (bvTableModes[page] || "compact") === "compact";
+
+    const items = [];
+    if (isCompact) {
+      const isOpen = tr.nextElementSibling && tr.nextElementSibling.classList.contains("bv-dt-detail-row");
+      items.push({
+        label: isOpen ? "Hide Details" : "View Details",
+        action: () => toggleRowDetails(tr, table, COMPACT_COLS[page], headerLabels),
+      });
+    }
+    if (editBtn) {
+      items.push({ label: "Edit", shortcut: "Double-click", action: () => editBtn.click() });
+    } else if (tr.onclick) {
+      items.push({ label: "Edit", shortcut: "Double-click", action: () => tr.click() });
+    }
+    if (dupBtn) items.push({ label: "Duplicate", action: () => dupBtn.click() });
+    if (createBtn) items.push({ label: "Create Account", action: () => createBtn.click() });
+    if (delBtn) {
+      if (items.length) items.push("---");
+      items.push({ label: "Delete", danger: true, action: () => delBtn.click() });
+    }
+    return items;
+  }
+
+  function enhanceTableContextMenus() {
+    const page = activePage();
+    if (!["taxes", "reeligibility", "planning", "transactions", "expected-bonuses", "transfers"].includes(page)) return;
+    const content = document.getElementById("content");
+    if (!content) return;
+
+    content.querySelectorAll("table").forEach((table) => {
+      const bodyRows = Array.from(table.querySelectorAll("tbody tr")).filter((tr) => !tr.classList.contains("bv-dt-detail-row") && tr.children.length >= 3);
+      if (!bodyRows.length) return;
+
+      // Mark table as context-menu managed (hides cluttered inline Edit/Duplicate/Delete buttons)
+      if (["taxes", "reeligibility", "planning", "transactions", "expected-bonuses", "transfers"].includes(page)) {
+        table.classList.add("bv-ctx-managed");
+      }
+
+      // Add subtle usage hint once below the table card
+      const card = table.closest(".card") || table.parentElement;
+      if (card && !card.querySelector(".bv-ctx-hint")) {
+        const hint = document.createElement("div");
+        hint.className = "bv-ctx-hint";
+        hint.textContent = "Double-click row to edit · Right-click or tap ⋯ for actions";
+        card.appendChild(hint);
+      }
+
+      bodyRows.forEach((tr) => {
+        if (tr.dataset.bvCtxBound === "1") return;
+        tr.dataset.bvCtxBound = "1";
+
+        // Kill sharp inline JS outline hover
+        tr.onmouseenter = () => { tr.style.outline = "none"; };
+        tr.onmouseleave = () => { tr.style.outline = "none"; };
+
+        // Right-click / two-finger trackpad tap
+        tr.addEventListener("contextmenu", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          showCtxMenu(e.clientX, e.clientY, buildRowActions(tr, table, page));
+        });
+
+        // Double-click to edit cleanly
+        tr.addEventListener("dblclick", (e) => {
+          if (e.target.closest("button, input, a, select")) return;
+          const cells = Array.from(tr.children);
+          const actionCell = cells[cells.length - 1];
+          const editBtn = actionCell && Array.from(actionCell.querySelectorAll("button")).find((b) => b.textContent.trim().toLowerCase() === "edit");
+          if (editBtn) editBtn.click();
+        });
+
+        // Subtle "⋯" action trigger in last cell
+        if (table.classList.contains("bv-ctx-managed")) {
+          const lastCell = tr.children[tr.children.length - 1];
+          if (lastCell && !lastCell.querySelector(".bv-row-menu-btn")) {
+            const more = document.createElement("button");
+            more.type = "button";
+            more.className = "bv-row-menu-btn";
+            more.setAttribute("aria-label", "Row actions");
+            more.title = "More actions (right-click or double-click row)";
+            more.textContent = "⋯";
+            more.onclick = (e) => {
+              e.stopPropagation();
+              const r = more.getBoundingClientRect();
+              showCtxMenu(r.right - 190, r.bottom + 6, buildRowActions(tr, table, page));
+            };
+            lastCell.appendChild(more);
+          }
+        }
+      });
+    });
+  }
+
+  // --- Sidebar Search Button ---
+  function injectSidebarSearch() {
+    const sidebar = document.querySelector(".sidebar");
+    const nav = sidebar && sidebar.querySelector(".nav");
+    if (!sidebar || !nav || sidebar.querySelector(".bv-dt-search-btn")) return;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "bv-dt-search-btn";
+    btn.innerHTML = `<span>Search…</span><kbd>⌘K</kbd>`;
+    btn.onclick = openCmdk;
+    sidebar.insertBefore(btn, nav);
+  }
+
+  // --- Command Palette (⌘K) ---
+  function buildCmdk() {
+    if (document.getElementById("bv-cmdk")) return;
+    const root = document.createElement("div");
+    root.id = "bv-cmdk";
+    root.className = "bv-cmdk-backdrop";
+    root.innerHTML = `
+      <div class="bv-cmdk-panel" role="dialog" aria-modal="true" aria-label="Search BonusVault">
+        <input id="bv-cmdk-input" class="bv-cmdk-input" placeholder="Search pages, accounts, portal offers, or actions…" autocomplete="off" />
+        <div id="bv-cmdk-list" class="bv-cmdk-list"></div>
+        <div class="bv-cmdk-footer"><span>↑↓ Navigate</span><span>↵ Open</span><span>Esc Close</span></div>
+      </div>
+    `;
+    root.addEventListener("click", (e) => { if (e.target === root) closeCmdk(); });
+    document.body.appendChild(root);
+
+    const input = document.getElementById("bv-cmdk-input");
+    input.addEventListener("input", () => { bvCmdkIndex = 0; renderCmdk(input.value); });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        bvCmdkIndex = Math.min(bvCmdkItems.length - 1, bvCmdkIndex + 1);
+        highlightCmdk();
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        bvCmdkIndex = Math.max(0, bvCmdkIndex - 1);
+        highlightCmdk();
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        const item = bvCmdkItems[bvCmdkIndex];
+        if (item) { closeCmdk(); item.run(); }
+      } else if (e.key === "Escape") {
+        closeCmdk();
+      }
+    });
+  }
+
+  function gatherCmdkItems(q) {
+    const query = (q || "").trim().toLowerCase();
+    const items = [
+      { group: "Actions", title: "+ New Bank Account", meta: "Create", run: () => typeof newAccount === "function" && newAccount() },
+      { group: "Actions", title: "+ New Portal Offer", meta: "Create", run: () => typeof bvPortalEdit === "function" && bvPortalEdit() },
+      { group: "Actions", title: "+ New Transaction", meta: "Create", run: () => { navigate("transactions", { allowAdvanced: true }); typeof newTransaction === "function" && newTransaction(); } },
+      { group: "Actions", title: "+ New Income Event", meta: "Create", run: () => { navigate("taxes"); setTimeout(() => typeof bvIncomeEdit === "function" && bvIncomeEdit(), 120); } },
+      { group: "Actions", title: "↻ Sync from iPhone (iCloud)", meta: "Sync", run: () => bvRunSyncPoll(true) },
+      { group: "Actions", title: "Reset Dashboard Layout", meta: "Layout", run: () => bvResetDashboardLayout() },
+      ...((window.__bvOfflineApp || window.__bvScriptable) ? [] : [
+        { group: "Storage", title: "Open Local Screenshot Previews Folder", meta: "Finder", run: () => bvOpenFolder("local_previews") },
+        { group: "Storage", title: "Open iCloud BonusVault Folder", meta: "Finder", run: () => bvOpenFolder("icloud_root") },
+        { group: "Storage", title: "Open Excel Workbooks Folder (.xlsx)", meta: "Finder", run: () => bvOpenFolder("csv_sheets") },
+        { group: "Storage", title: "Open Scriptable Thumbs Mirror Folder", meta: "Finder", run: () => bvOpenFolder("scriptable_thumbs") },
+      ]),
+      { group: "Pages", title: "Media & Inbox (Screenshots)", meta: "Page", run: () => openInboxPage() },
+      { group: "Pages", title: "Dashboard", meta: "Page", run: () => navigate("dashboard") },
+      { group: "Pages", title: "Accounts & Portal Offers", meta: "Page", run: () => navigate("accounts") },
+      { group: "Pages", title: "Transactions", meta: "Page", run: () => navigate("transactions", { allowAdvanced: true }) },
+      { group: "Pages", title: "Fee Tracker", meta: "Page", run: () => navigate("fees", { allowAdvanced: true }) },
+      { group: "Pages", title: "Planned Transfers", meta: "Page", run: () => navigate("transfers", { allowAdvanced: true }) },
+      { group: "Pages", title: "Expected Bonuses", meta: "Page", run: () => navigate("expected-bonuses", { allowAdvanced: true }) },
+      { group: "Pages", title: "Bonus Planning", meta: "Page", run: () => navigate("planning", { allowAdvanced: true }) },
+      { group: "Pages", title: "Account History and Re-eligibility", meta: "Page", run: () => navigate("reeligibility", { allowAdvanced: true }) },
+      { group: "Pages", title: "Taxes — Income Events", meta: "Page", run: () => navigate("taxes") },
+      { group: "Pages", title: "Settings", meta: "Page", run: () => navigate("settings") },
+    ];
+    const liveAcc = typeof accounts !== "undefined" && Array.isArray(accounts) ? accounts : [];
+    liveAcc.forEach((a) => items.push({
+      group: "Bank Accounts",
+      title: a.accountName || a.bank || "Account",
+      meta: a.status === "active" ? "Active" : "Inactive",
+      run: () => typeof editAccount === "function" && editAccount(a.id),
+    }));
+    const livePort = typeof portalOffers !== "undefined" && Array.isArray(portalOffers) ? portalOffers : [];
+    livePort.forEach((p) => items.push({
+      group: "Portal Offers",
+      title: `${p.portal || "Portal"} — ${p.bankOffer || "Offer"}`,
+      meta: p.status || "Offer",
+      run: () => typeof bvPortalEdit === "function" && bvPortalEdit(p.id),
+    }));
+
+    if (!query) return items.slice(0, 26);
+    return items.filter((i) => `${i.title} ${i.group} ${i.meta}`.toLowerCase().includes(query)).slice(0, 30);
+  }
+
+  function renderCmdk(q) {
+    const list = document.getElementById("bv-cmdk-list");
+    if (!list) return;
+    bvCmdkItems = gatherCmdkItems(q);
+    if (!bvCmdkItems.length) {
+      list.innerHTML = `<div style="padding:24px;text-align:center;color:var(--muted);">No matches found</div>`;
+      return;
+    }
+    let html = "", last = "";
+    bvCmdkItems.forEach((item, idx) => {
+      if (item.group !== last) { last = item.group; html += `<div class="bv-cmdk-group">${esc(last)}</div>`; }
+      html += `<div class="bv-cmdk-item${idx === bvCmdkIndex ? " active" : ""}" data-idx="${idx}"><span>${esc(item.title)}</span><span class="bv-cmdk-item-meta">${esc(item.meta)}</span></div>`;
+    });
+    list.innerHTML = html;
+    list.querySelectorAll(".bv-cmdk-item").forEach((el) => {
+      el.onclick = () => { const it = bvCmdkItems[Number(el.dataset.idx)]; if (it) { closeCmdk(); it.run(); } };
+    });
+  }
+
+  function highlightCmdk() {
+    document.querySelectorAll(".bv-cmdk-item").forEach((el) => {
+      const active = Number(el.dataset.idx) === bvCmdkIndex;
+      el.classList.toggle("active", active);
+      if (active) el.scrollIntoView({ block: "nearest" });
+    });
+  }
+
+  function openCmdk() {
+    const root = document.getElementById("bv-cmdk");
+    const input = document.getElementById("bv-cmdk-input");
+    if (!root || !input) return;
+    root.classList.add("open");
+    input.value = "";
+    bvCmdkIndex = 0;
+    renderCmdk("");
+    setTimeout(() => input.focus(), 10);
+  }
+
+  function closeCmdk() {
+    const root = document.getElementById("bv-cmdk");
+    if (root) root.classList.remove("open");
+  }
+
+  document.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      const root = document.getElementById("bv-cmdk");
+      if (root && root.classList.contains("open")) closeCmdk();
+      else openCmdk();
+    }
+  });
+
+  let bvAccountsFilter = "all"; // all | active | inactive
+
+  function bvClassifyAccountCard(card) {
+    const txt = (card.textContent || "").toLowerCase();
+    if (/\binactive\b/.test(txt)) return "inactive";
+    if (/\bactive\b/.test(txt)) return "active";
+    return "other"; // portal offers or other cards
+  }
+
+  function bvApplyAccountsFilter(content, searchInput) {
+    const q = ((searchInput && searchInput.value) || "").trim().toLowerCase();
+    let totalCount = 0, activeCount = 0, inactiveCount = 0;
+    content.querySelectorAll(".account-card").forEach((c) => {
+      const kind = bvClassifyAccountCard(c);
+      if (kind === "inactive") {
+        c.classList.add("bv-account-inactive");
+        inactiveCount++;
+        totalCount++;
+      } else if (kind === "active") {
+        c.classList.remove("bv-account-inactive");
+        activeCount++;
+        totalCount++;
+      } else {
+        c.classList.remove("bv-account-inactive");
+      }
+      const matchSearch = !q || c.textContent.toLowerCase().includes(q);
+      const matchStatus = bvAccountsFilter === "all" || kind === "other" || kind === bvAccountsFilter;
+      c.style.display = matchSearch && matchStatus ? "" : "none";
+    });
+    const grp = content.querySelector(".bv-acc-status-seg");
+    if (grp) {
+      const bAll = grp.querySelector('[data-f="all"]');
+      const bAct = grp.querySelector('[data-f="active"]');
+      const bIna = grp.querySelector('[data-f="inactive"]');
+      if (bAll) bAll.textContent = `All (${totalCount})`;
+      if (bAct) bAct.textContent = `Active (${activeCount})`;
+      if (bIna) bIna.textContent = `Inactive (${inactiveCount})`;
+    }
+  }
+
+  // --- Inline Search & Fit Screen / All Columns Toggle ---
+  function injectToolbar() {
+    const page = activePage();
+    if (!["accounts", "transactions", "expected-bonuses", "planning", "reeligibility", "taxes"].includes(page)) return;
+    const content = document.getElementById("content");
+    if (!content || content.querySelector(".bv-dt-toolbar")) return;
+    const header = content.querySelector(".header");
+    if (!header) return;
+
+    const toolbar = document.createElement("div");
+    toolbar.className = "bv-dt-toolbar";
+
+    const search = document.createElement("input");
+    search.className = "bv-dt-inline-search";
+    search.placeholder = page === "accounts" ? "Search accounts & portal offers…" : "Search rows…";
+    search.addEventListener("input", () => {
+      const q = search.value.trim().toLowerCase();
+      if (page === "accounts") {
+        bvApplyAccountsFilter(content, search);
+      } else {
+        content.querySelectorAll(".bv-full-card").forEach((c) => {
+          c.style.display = !q || c.textContent.toLowerCase().includes(q) ? "" : "none";
+        });
+        content.querySelectorAll("table tbody tr:not(.bv-dt-detail-row)").forEach((tr) => {
+          const match = !q || tr.textContent.toLowerCase().includes(q);
+          tr.style.display = match ? "" : "none";
+          const next = tr.nextElementSibling;
+          if (next && next.classList.contains("bv-dt-detail-row") && !match) next.remove();
+        });
+      }
+    });
+    toolbar.appendChild(search);
+
+    if (page === "accounts") {
+      const seg = document.createElement("div");
+      seg.className = "bv-dt-seg bv-acc-status-seg bv-dt-toggle-group";
+      seg.innerHTML = `
+        <button type="button" class="bv-dt-toggle-btn${bvAccountsFilter === "all" ? " active" : ""}" data-f="all">All</button>
+        <button type="button" class="bv-dt-toggle-btn${bvAccountsFilter === "active" ? " active" : ""}" data-f="active">Active</button>
+        <button type="button" class="bv-dt-toggle-btn${bvAccountsFilter === "inactive" ? " active" : ""}" data-f="inactive">Inactive</button>
+      `;
+      seg.querySelectorAll("button").forEach((b) => {
+        b.onclick = () => {
+          bvAccountsFilter = b.dataset.f;
+          seg.querySelectorAll("button").forEach((x) => x.classList.toggle("active", x === b));
+          bvApplyAccountsFilter(content, search);
+          if (typeof bvSyncSegThumbs === "function") bvSyncSegThumbs();
+        };
+      });
+      toolbar.appendChild(seg);
+      // Apply initial counts & inactive styling right away
+      header.insertAdjacentElement("afterend", toolbar);
+      bvApplyAccountsFilter(content, search);
+      return;
+    }
+
+    if (COMPACT_COLS[page]) {
+      const mode = bvTableModes[page] || "compact";
+      const grp = document.createElement("div");
+      grp.className = "bv-dt-toggle-group";
+      grp.innerHTML = `
+        <button type="button" class="bv-dt-toggle-btn${mode === "compact" ? " active" : ""}" data-m="compact">Compact</button>
+        <button type="button" class="bv-dt-toggle-btn${mode === "all" ? " active" : ""}" data-m="all">Full View</button>
+      `;
+      grp.querySelectorAll("button").forEach((b) => {
+        b.onclick = () => {
+          bvTableModes[page] = b.dataset.m;
+          grp.querySelectorAll("button").forEach((x) => x.classList.toggle("active", x === b));
+          applyCompactTable(page, true);
+        };
+      });
+      toolbar.appendChild(grp);
+    }
+
+    header.insertAdjacentElement("afterend", toolbar);
+  }
+
+  function applyCompactTable(page, force) {
+    const keep = COMPACT_COLS[page];
+    if (!keep) return;
+    const content = document.getElementById("content");
+    if (!content) return;
+
+    const table = Array.from(content.querySelectorAll("table")).find((t) => t.querySelectorAll("thead th").length >= 8);
+    if (!table) return;
+    const wrap = table.closest(".card") || table.parentElement;
+    const isCompact = (bvTableModes[page] || "compact") === "compact";
+    const existingFull = content.querySelector(".bv-full-list");
+
+    if (!isCompact) {
+      // Full View: render stacked vertical cards with EVERY column — zero horizontal scrolling
+      wrap.style.display = "none";
+      const rows = Array.from(table.querySelectorAll("tbody tr")).filter((tr) => !tr.classList.contains("bv-dt-detail-row") && tr.children.length >= 3);
+      const sig = `${page}_${rows.length}_${rows.map((r) => r.textContent.length).join(",")}`;
+      if (!force && existingFull && existingFull.dataset.sig === sig) {
+        return; // Already rendered for these exact rows — never flicker or rebuild
+      }
+      if (existingFull) existingFull.remove();
+
+      const headers = Array.from(table.querySelectorAll("thead th")).map((th) => th.textContent.trim());
+      const list = document.createElement("div");
+      list.className = "bv-full-list";
+      list.dataset.sig = sig;
+
+      rows.forEach((tr) => {
+        const cells = Array.from(tr.children);
+        const card = document.createElement("div");
+        card.className = "bv-full-card";
+
+        // Pick a smart headline, amount, and action menu
+        const titleIdx = page === "taxes" ? 2 : (page === "planning" ? 1 : 0);
+        const amtIdx = page === "taxes" ? 8 : (page === "planning" ? 2 : -1);
+        const titleText = (cells[titleIdx] && cells[titleIdx].textContent.trim()) || "Record";
+        const amtText = amtIdx >= 0 && cells[amtIdx] ? cells[amtIdx].textContent.trim() : "";
+
+        const head = document.createElement("div");
+        head.className = "bv-full-card-head";
+        const titleColor = cells[titleIdx] ? getComputedStyle(cells[titleIdx]).color : "";
+        const amtColor = amtIdx >= 0 && cells[amtIdx] ? getComputedStyle(cells[amtIdx]).color : "";
+        // Match Compact View row background tint directly (inline style works even when table is hidden)
+        const inlineBg = (tr.style.background || tr.style.backgroundColor || "").trim();
+        if (inlineBg) {
+          card.style.background = inlineBg;
+        }
+        if (page === "taxes") {
+          const statusVal = (cells[9] && cells[9].textContent.trim()) || "";
+          if (statusVal === "Received") {
+            card.classList.add("bv-status-received");
+            card.style.background = inlineBg || "rgba(33, 185, 105, 0.12)";
+            card.style.borderColor = "rgba(33, 185, 105, 0.35)";
+          } else if (statusVal === "Expected") {
+            card.classList.add("bv-status-expected");
+            card.style.background = inlineBg || "rgba(240, 183, 36, 0.10)";
+            card.style.borderColor = "rgba(240, 183, 36, 0.35)";
+          } else if (statusVal === "Not Received") {
+            card.classList.add("bv-status-missed");
+            card.style.background = inlineBg || "rgba(255, 85, 85, 0.10)";
+            card.style.borderColor = "rgba(255, 85, 85, 0.35)";
+          } else {
+            card.style.background = inlineBg || "rgba(150, 150, 150, 0.06)";
+          }
+        }
+        head.innerHTML = `
+          <span class="bv-full-card-title" ${titleColor ? `style="color:${titleColor}"` : ""}>${esc(titleText)}</span>
+          <div class="bv-full-card-right">
+            ${amtText ? `<span class="bv-full-card-amount" ${amtColor ? `style="color:${amtColor}"` : ""}>${esc(amtText)}</span>` : ""}
+            <button type="button" class="bv-row-menu-btn" title="More actions (right-click or double-click)" aria-label="Row actions">⋯</button>
+          </div>
+        `;
+
+        const grid = document.createElement("div");
+        grid.className = "bv-full-grid";
+        cells.forEach((c, idx) => {
+          if (idx === cells.length - 1 || idx === titleIdx || idx === amtIdx) return;
+          const label = headers[idx] || "";
+          const val = c.textContent.trim();
+          if (!label || !val || val === "—") return;
+          const cellColor = getComputedStyle(c).color;
+          const isPlain = !c.querySelector("span, a, div, strong, em, small, code, .bv-pill, .bv-badge");
+          const field = document.createElement("div");
+          field.className = "bv-full-field" + (val.length > 60 || label.toLowerCase().includes("note") ? " wide" : "");
+          if (isPlain) {
+            field.innerHTML = `<span>${esc(label)}</span><strong ${cellColor ? `style="color:${cellColor}"` : ""}>${esc(val)}</strong>`;
+          } else {
+            const strong = document.createElement("strong");
+            if (cellColor) strong.style.color = cellColor;
+            // Clone visual markup while stripping buttons/menus to keep Full View clean
+            const clone = c.cloneNode(true);
+            clone.querySelectorAll("button, .bv-row-menu-btn").forEach((b) => b.remove());
+            strong.innerHTML = clone.innerHTML;
+            const lbl = document.createElement("span");
+            lbl.textContent = label;
+            field.appendChild(lbl);
+            field.appendChild(strong);
+          }
+          grid.appendChild(field);
+        });
+
+        card.appendChild(head);
+        card.appendChild(grid);
+
+        const moreBtn = head.querySelector(".bv-row-menu-btn");
+        moreBtn.onclick = (e) => {
+          e.stopPropagation();
+          const r = moreBtn.getBoundingClientRect();
+          showCtxMenu(r.right - 190, r.bottom + 6, buildRowActions(tr, table, page));
+        };
+        card.addEventListener("contextmenu", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          showCtxMenu(e.clientX, e.clientY, buildRowActions(tr, table, page));
+        });
+        const openCardEditor = () => {
+          const actionCell = cells[cells.length - 1];
+          const editBtn = actionCell && Array.from(actionCell.querySelectorAll("button")).find((b) => b.textContent.trim().toLowerCase() === "edit");
+          if (editBtn) {
+            editBtn.click();
+          } else {
+            tr.click();
+          }
+        };
+        card.addEventListener("click", (e) => {
+          if (e.target.closest("button, a, input, select, textarea, .bv-note-toggle")) return;
+          const sel = window.getSelection && String(window.getSelection()).trim();
+          if (sel) return;
+          openCardEditor();
+        });
+        card.addEventListener("dblclick", openCardEditor);
+
+        list.appendChild(card);
+      });
+
+      wrap.insertAdjacentElement("afterend", list);
+      return;
+    }
+
+    // Compact mode: show Fit Screen table and remove Full View cards
+    if (existingFull) existingFull.remove();
+    wrap.style.display = "";
+    wrap.classList.add("bv-dt-compact-wrap");
+
+    const headers = Array.from(table.querySelectorAll("thead th"));
+    headers.forEach((th, idx) => {
+      th.classList.toggle("bv-dt-hidden-col", !keep.includes(idx));
+    });
+
+    table.querySelectorAll("tr.bv-dt-detail-row").forEach((r) => r.remove());
+
+    table.querySelectorAll("tbody tr").forEach((tr) => {
+      if (tr.classList.contains("bv-dt-detail-row")) return;
+      const cells = Array.from(tr.children);
+      if (cells.length < 3) return;
+      cells.forEach((td, idx) => {
+        td.classList.toggle("bv-dt-hidden-col", !keep.includes(idx));
+      });
+    });
+  }
+
+  // --- Rename Google Sheets Connection -> Local Spreadsheet File ---
+  function localizeSpreadsheetLabels() {
+    const content = document.getElementById("content");
+    if (!content) return;
+
+    const connCard = content.querySelector(".bv-settings-connection");
+    if (connCard) {
+      const h3 = connCard.querySelector("h3");
+      if (h3) h3.textContent = "Excel Workbook (.xlsx, Auto-Saved)";
+      const sub = connCard.querySelector(".bv-settings-card-header .bv-muted");
+      if (sub) sub.textContent = "One workbook per profile containing all 8 tabs (Accounts, Income, Archive, Offers, Transactions, Transfers, Plans).";
+      const lbl = connCard.querySelector('label[for="bv-sheet-url"]');
+      if (lbl) lbl.textContent = "Workbook folder path (defaults to your sync folder)";
+      const input = connCard.querySelector("#bv-sheet-url");
+      if (input) {
+        input.type = "text";
+        input.placeholder = "Leave blank to save inside your sync folder / sheets";
+      }
+      const newBtn = connCard.querySelector("#bv-new-sheet-button");
+      if (newBtn) newBtn.textContent = "Reveal Workbook";
+      const hint = connCard.querySelector(".bv-settings-hint");
+      if (hint) hint.textContent = "Auto-saves BonusVault - <Profile>.xlsx into your sync folder (opens in Excel, Numbers, Google Sheets, or LibreOffice). Leave path blank & Save to reset to default.";
+    }
+
+    if (activePage() === "reeligibility") {
+      content.querySelectorAll("button").forEach((b) => {
+        if (b.textContent.includes("Sync website")) b.textContent = "Export Local CSVs";
+        if (b.textContent.includes("Refresh from Google Sheets")) b.textContent = "Refresh Local View";
+      });
+    }
+  }
+
+  // --- Note Clamping + Clickable "Read more" Note Reader Modal ---
+  function openNoteModal(title, fullText) {
+    const existing = document.getElementById("bv-note-modal");
+    if (existing) existing.remove();
+    const wrap = document.createElement("div");
+    wrap.id = "bv-note-modal";
+    wrap.className = "bv-note-modal-backdrop";
+    wrap.innerHTML = `
+      <div class="bv-note-modal-card" role="dialog" aria-modal="true" aria-label="Full note">
+        <div class="bv-note-modal-head">
+          <h3>${esc(title || "Note")}</h3>
+          <button type="button" class="bv-acc-close" aria-label="Close note">×</button>
+        </div>
+        <div class="bv-note-modal-body">${esc(fullText)}</div>
+        <div class="bv-note-modal-foot">
+          <button type="button" class="btn" id="bv-note-copy">Copy Note</button>
+          <button type="button" class="btn btn-primary" id="bv-note-close">Done</button>
+        </div>
+      </div>
+    `;
+    const close = () => wrap.remove();
+    wrap.addEventListener("click", (e) => { if (e.target === wrap) close(); });
+    wrap.querySelector(".bv-acc-close").onclick = close;
+    wrap.querySelector("#bv-note-close").onclick = close;
+    wrap.querySelector("#bv-note-copy").onclick = () => {
+      try { navigator.clipboard.writeText(fullText); } catch (_) {}
+      if (typeof showToast === "function") showToast("Note copied");
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") { close(); document.removeEventListener("keydown", onKey); }
+    };
+    document.addEventListener("keydown", onKey);
+    document.body.appendChild(wrap);
+  }
+
+  function enhanceLongNotes() {
+    const content = document.getElementById("content");
+    if (!content) return;
+    content.querySelectorAll("table").forEach((table) => {
+      const headers = Array.from(table.querySelectorAll("thead th")).map((th) => th.textContent.trim().toLowerCase());
+      const noteIdx = headers.findIndex((h) => h.includes("note"));
+      if (noteIdx < 0) return;
+
+      table.querySelectorAll("tbody tr:not(.bv-dt-detail-row)").forEach((tr) => {
+        const td = tr.children[noteIdx];
+        if (!td || td.dataset.bvNoteClamped === "1") return;
+        const fullText = td.textContent.trim();
+        if (!fullText || fullText === "—" || fullText.length < 75) return;
+        td.dataset.bvNoteClamped = "1";
+
+        const rowTitle = (tr.children[0] && tr.children[0].textContent.trim()) || "Note";
+        td.innerHTML = "";
+        const preview = document.createElement("div");
+        preview.className = "bv-note-clamp";
+        preview.textContent = fullText;
+
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "bv-note-more-btn";
+        btn.textContent = "Read more ▸";
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          openNoteModal(rowTitle, fullText);
+        };
+        td.appendChild(preview);
+        td.appendChild(btn);
+      });
+    });
+  }
+
+  function polishTaxesToolbar() {
+    if (activePage() !== "taxes") return;
+    const content = document.getElementById("content");
+    if (!content) return;
+    const refreshBtn = Array.from(content.querySelectorAll("button")).find((b) => b.getAttribute("onclick") === "bvIncomeReload()");
+    if (refreshBtn && refreshBtn.textContent.trim() !== "↻") {
+      refreshBtn.textContent = "↻";
+      refreshBtn.title = "Refresh income ledger";
+      refreshBtn.setAttribute("aria-label", "Refresh income ledger");
+    }
+    const missingBtn = document.getElementById("bv-missing-toggle");
+    if (missingBtn && missingBtn.textContent.includes("Review Missing Income")) {
+      const badge = document.getElementById("bv-missing-count");
+      const countText = badge ? badge.textContent : "";
+      missingBtn.innerHTML = `Missing Income <span id="bv-missing-count">${esc(countText)}</span>`;
+    }
+    const delBtn = document.getElementById("bv-archive-toggle");
+    if (delBtn && delBtn.textContent.trim() === "Deleted / Restore") {
+      delBtn.textContent = "Archive";
+      delBtn.title = "View deleted entries and restore";
+    }
+  }
+
+  // ============================================================================
+  // Interactive Upcoming Interventions (Right-Click / ⋯ / Smart Complete Modals)
+  // ============================================================================
+  function todayISO() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+
+  function openInterventionModal(title, subtitle, bodyHTML, onSave, saveLabel) {
+    const existing = document.getElementById("bv-iv-modal");
+    if (existing) existing.remove();
+    const wrap = document.createElement("div");
+    wrap.id = "bv-iv-modal";
+    wrap.className = "bv-note-modal-backdrop";
+    wrap.innerHTML = `
+      <div class="bv-note-modal-card" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+        <div class="bv-note-modal-head">
+          <div>
+            <h3>${esc(title)}</h3>
+            ${subtitle ? `<div style="font-size:12.5px;color:var(--muted);margin-top:3px;">${esc(subtitle)}</div>` : ""}
+          </div>
+          <button type="button" class="bv-acc-close" aria-label="Close">×</button>
+        </div>
+        <div class="bv-note-modal-body" style="white-space:normal;">${bodyHTML}</div>
+        <div class="bv-note-modal-foot">
+          <button type="button" class="btn" id="bv-iv-cancel">Cancel</button>
+          <button type="button" class="btn btn-primary" id="bv-iv-save">${esc(saveLabel || "Save & Update")}</button>
+        </div>
+      </div>
+    `;
+    const close = () => wrap.remove();
+    wrap.addEventListener("click", (e) => { if (e.target === wrap) close(); });
+    wrap.querySelector(".bv-acc-close").onclick = close;
+    wrap.querySelector("#bv-iv-cancel").onclick = close;
+    wrap.querySelector("#bv-iv-save").onclick = () => onSave(wrap, close);
+    document.body.appendChild(wrap);
+    return wrap;
+  }
+
+  function syncAfterUpdate(msg) {
+    if (typeof showToast === "function") showToast(msg);
+    if (typeof checkAutoSatisfaction === "function") checkAutoSatisfaction(true);
+    else if (typeof loadData === "function") loadData(() => typeof renderPage === "function" && renderPage(activePage()));
+  }
+
+  // --- Undo Toast ---
+  let undoTimer = null;
+  function showUndoToast(message, onUndo) {
+    const prev = document.querySelector(".bv-undo-toast");
+    if (prev) prev.remove();
+    clearTimeout(undoTimer);
+    const toast = document.createElement("div");
+    toast.className = "bv-undo-toast";
+    toast.innerHTML = `<span>${esc(message)}</span>`;
+    if (typeof onUndo === "function") {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "bv-undo-btn";
+      btn.textContent = "Undo";
+      btn.onclick = () => {
+        clearTimeout(undoTimer);
+        toast.remove();
+        onUndo();
+      };
+      toast.appendChild(btn);
+    }
+    document.body.appendChild(toast);
+    undoTimer = setTimeout(() => toast.remove(), 6500);
+  }
+
+  // --- #2 Copy Offer Summary ---
+  function copyOfferSummary(acc) {
+    if (!acc) return;
+    const total = (Number(acc.promoBonus) || 0) + (Number(acc.interest) || 0) + (Number(acc.otherTaxable) || 0);
+    const lines = [
+      `${acc.accountName || acc.bank || "Account"} (${acc.status || "active"})`,
+      total ? `Expected Bonus: $${total.toLocaleString()}` : null,
+      acc.openDate ? `Opened: ${acc.openDate}` : null,
+      Number(acc.directDepositRequired) > 0 ? `DD Requirement: $${Number(acc.directDepositRequired).toLocaleString()}${acc.directDepositDeadline ? " by " + acc.directDepositDeadline : ""}` : null,
+      acc.feeRequirement ? `Fee Waiver: ${acc.feeRequirement}${acc.feeFrequency ? " (" + acc.feeFrequency + ")" : ""}` : null,
+      Number(acc.minimumBalance) > 0 ? `Min Balance: $${Number(acc.minimumBalance).toLocaleString()}` : null,
+      acc.closeDate ? `Planned Close: ${acc.closeDate}` : null,
+      acc.actualCloseDate ? `Actual Close: ${acc.actualCloseDate}` : null,
+      acc.doctorOfCreditLink ? `Offer Link: ${acc.doctorOfCreditLink}` : null,
+    ].filter(Boolean);
+    const text = lines.join("\n");
+    try { navigator.clipboard.writeText(text); } catch (_) {}
+    if (typeof showToast === "function") showToast("Offer summary copied");
+  }
+
+  // --- #3 Quick-Log Deposit / Bonus Modal ---
+  function quickLogTransaction(acc) {
+    if (!acc) return;
+    openInterventionModal(
+      "Quick-Log Transaction",
+      acc.accountName || acc.bank,
+      `
+        <label style="display:block;font-size:12px;font-weight:600;color:var(--muted);margin:0 0 6px;">Type</label>
+        <select id="bv-ql-type" style="width:100%;margin-bottom:12px;">
+          <option value="Direct Deposit">Direct Deposit</option>
+          <option value="Fake DD">Fake DD</option>
+          <option value="Real DD">Real DD</option>
+          <option value="Deposit">Deposit</option>
+          <option value="Bonus">Bonus (Promo)</option>
+          <option value="Interest">Interest</option>
+        </select>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
+          <div>
+            <label style="display:block;font-size:12px;font-weight:600;color:var(--muted);margin:0 0 6px;">Amount ($)</label>
+            <input id="bv-ql-amount" type="number" step="0.01" placeholder="${Number(acc.directDepositRequired) > 0 ? acc.directDepositRequired : "0.00"}" style="width:100%;margin:0;" />
+          </div>
+          <div>
+            <label style="display:block;font-size:12px;font-weight:600;color:var(--muted);margin:0 0 6px;">Date</label>
+            <input id="bv-ql-date" type="date" value="${todayISO()}" style="width:100%;margin:0;" />
+          </div>
+        </div>
+        <label style="display:block;font-size:12px;font-weight:600;color:var(--muted);margin:0 0 6px;">Notes (optional)</label>
+        <input id="bv-ql-notes" type="text" placeholder="e.g., Push from Fidelity" style="width:100%;margin:0;" />
+      `,
+      (modal, close) => {
+        const amt = parseFloat(modal.querySelector("#bv-ql-amount").value);
+        if (!Number.isFinite(amt) || amt <= 0) {
+          if (typeof showToast === "function") showToast("Enter a valid amount");
+          return;
+        }
+        const txn = {
+          accountId: acc.id,
+          bank: acc.bank || "",
+          type: modal.querySelector("#bv-ql-type").value,
+          amount: amt,
+          date: modal.querySelector("#bv-ql-date").value || todayISO(),
+          notes: modal.querySelector("#bv-ql-notes").value.trim(),
+        };
+        google.script.run.withSuccessHandler((created) => {
+          close();
+          if (typeof checkAutoSatisfaction === "function") checkAutoSatisfaction(true);
+          showUndoToast(`Logged $${amt.toLocaleString()} ${txn.type}`, () => {
+            if (created && created.id) {
+              google.script.run.withSuccessHandler(() => syncAfterUpdate("Transaction undone")).deleteTransaction(created.id);
+            }
+          });
+        }).createTransaction(txn);
+      },
+      "Log Transaction"
+    );
+  }
+
+  function completeAccountClose(acc) {
+    const prev = { actualCloseDate: acc.actualCloseDate, closeDate: acc.closeDate, status: acc.status };
+    openInterventionModal(
+      "Mark Account as Closed",
+      acc.accountName || acc.bank,
+      `
+        <label style="display:block;font-size:12px;font-weight:600;color:var(--muted);margin:0 0 6px;">Actual Close Date</label>
+        <input id="bv-iv-date" type="date" value="${todayISO()}" style="width:100%;margin-bottom:4px;" />
+        <label class="bv-iv-check">
+          <input id="bv-iv-inactive" type="checkbox" checked />
+          <span>Also mark account status as Inactive</span>
+        </label>
+      `,
+      (modal, close) => {
+        const dt = modal.querySelector("#bv-iv-date").value || todayISO();
+        const makeInactive = modal.querySelector("#bv-iv-inactive").checked;
+        acc.actualCloseDate = dt;
+        acc.closeDate = acc.closeDate || dt;
+        if (makeInactive) acc.status = "inactive";
+        google.script.run.withSuccessHandler(() => {
+          close();
+          if (typeof checkAutoSatisfaction === "function") checkAutoSatisfaction(true);
+          showUndoToast("Account marked closed", () => {
+            Object.assign(acc, prev);
+            google.script.run.withSuccessHandler(() => syncAfterUpdate("Close undone")).updateAccount(acc);
+          });
+        }).updateAccount(acc);
+      },
+      "Mark Closed"
+    );
+  }
+
+  function completeDirectDeposit(acc) {
+    const prev = {
+      directDepositRequired: acc.directDepositRequired,
+      directDepositDeadline: acc.directDepositDeadline,
+      directDepositManuallySatisfied: acc.directDepositManuallySatisfied,
+      directDepositSatisfied: acc.directDepositSatisfied,
+      directDepositSatisfiedDate: acc.directDepositSatisfiedDate,
+    };
+    let mode = "done"; // done | waive
+    const modal = openInterventionModal(
+      "Direct Deposit Requirement",
+      acc.accountName || acc.bank,
+      `
+        <div class="bv-iv-choice-row">
+          <button type="button" class="bv-iv-choice-btn active" data-mode="done">Completed / Verified</button>
+          <button type="button" class="bv-iv-choice-btn" data-mode="waive">Not Necessary</button>
+        </div>
+        <div id="bv-iv-dd-date-wrap">
+          <label style="display:block;font-size:12px;font-weight:600;color:var(--muted);margin:0 0 6px;">Satisfied / Verified Date</label>
+          <input id="bv-iv-date" type="date" value="${todayISO()}" style="width:100%;margin-bottom:0;" />
+        </div>
+        <p id="bv-iv-dd-note" style="display:none;color:var(--muted);font-size:13px;line-height:1.5;margin:4px 0 0;">
+          This removes the direct deposit requirement and deadline from this account so it won't show in Upcoming Interventions again.
+        </p>
+      `,
+      (m, close) => {
+        const dt = m.querySelector("#bv-iv-date").value || todayISO();
+        if (mode === "waive") {
+          acc.directDepositRequired = 0;
+          acc.directDepositDeadline = "";
+        }
+        acc.directDepositManuallySatisfied = true;
+        acc.directDepositSatisfied = true;
+        acc.directDepositSatisfiedDate = dt;
+        google.script.run.withSuccessHandler(() => {
+          close();
+          if (typeof checkAutoSatisfaction === "function") checkAutoSatisfaction(true);
+          showUndoToast(mode === "waive" ? "Direct deposit waived" : "Direct deposit marked complete", () => {
+            Object.assign(acc, prev);
+            google.script.run.withSuccessHandler(() => syncAfterUpdate("Change undone")).updateAccount(acc);
+          });
+        }).updateAccount(acc);
+      },
+      "Save"
+    );
+    const dateWrap = modal.querySelector("#bv-iv-dd-date-wrap");
+    const note = modal.querySelector("#bv-iv-dd-note");
+    modal.querySelectorAll(".bv-iv-choice-btn").forEach((b) => {
+      b.onclick = () => {
+        mode = b.dataset.mode;
+        modal.querySelectorAll(".bv-iv-choice-btn").forEach((x) => x.classList.toggle("active", x === b));
+        dateWrap.style.display = mode === "done" ? "" : "none";
+        note.style.display = mode === "waive" ? "" : "none";
+      };
+    });
+  }
+
+  function completeFee(acc) {
+    const prev = {
+      feeManuallySatisfied: acc.feeManuallySatisfied,
+      feeSatisfied: acc.feeSatisfied,
+      feeSatisfiedDate: acc.feeSatisfiedDate,
+      feeSatisfiedPeriod: acc.feeSatisfiedPeriod,
+    };
+    openInterventionModal(
+      "Mark Fee Requirement Satisfied",
+      acc.accountName || acc.bank,
+      `
+        <label style="display:block;font-size:12px;font-weight:600;color:var(--muted);margin:0 0 6px;">Satisfied Date</label>
+        <input id="bv-iv-date" type="date" value="${todayISO()}" style="width:100%;margin-bottom:6px;" />
+        <p style="color:var(--muted);font-size:12.5px;margin:6px 0 0;">Marks the current fee cycle as manually satisfied and syncs with Fee Tracker.</p>
+      `,
+      (modal, close) => {
+        const dt = modal.querySelector("#bv-iv-date").value || todayISO();
+        acc.feeManuallySatisfied = true;
+        acc.feeSatisfied = true;
+        acc.feeSatisfiedDate = dt;
+        acc.feeSatisfiedPeriod = null;
+        google.script.run.withSuccessHandler(() => {
+          close();
+          if (typeof checkAutoSatisfaction === "function") checkAutoSatisfaction(true);
+          showUndoToast("Fee marked satisfied", () => {
+            Object.assign(acc, prev);
+            google.script.run.withSuccessHandler(() => syncAfterUpdate("Fee update undone")).updateAccount(acc);
+          });
+        }).updateAccount(acc);
+      },
+      "Mark Satisfied"
+    );
+  }
+
+  function completeTransfer(mt) {
+    const prev = {
+      manuallySatisfied: mt.manuallySatisfied,
+      satisfied: mt.satisfied,
+      satisfiedDate: mt.satisfiedDate,
+      satisfiedPeriod: mt.satisfiedPeriod,
+    };
+    openInterventionModal(
+      "Mark Transfer as Completed",
+      `${mt.description || "Transfer"} (${mt.from} → ${mt.toName || mt.to})`,
+      `
+        <label style="display:block;font-size:12px;font-weight:600;color:var(--muted);margin:0 0 6px;">Completed Date</label>
+        <input id="bv-iv-date" type="date" value="${todayISO()}" style="width:100%;margin-bottom:6px;" />
+        <p style="color:var(--muted);font-size:12.5px;margin:6px 0 0;">Marks this cycle done and syncs with Planned Transfers.</p>
+      `,
+      (modal, close) => {
+        const dt = modal.querySelector("#bv-iv-date").value || todayISO();
+        mt.manuallySatisfied = true;
+        mt.satisfied = true;
+        mt.satisfiedDate = dt;
+        mt.satisfiedPeriod = null;
+        google.script.run.withSuccessHandler(() => {
+          close();
+          if (typeof checkAutoSatisfaction === "function") checkAutoSatisfaction(true);
+          showUndoToast("Transfer marked completed", () => {
+            Object.assign(mt, prev);
+            google.script.run.withSuccessHandler(() => syncAfterUpdate("Transfer update undone")).updateMonthlyTransfer(mt);
+          });
+        }).updateMonthlyTransfer(mt);
+      },
+      "Mark Done"
+    );
+  }
+
+  function buildInterventionActions(item) {
+    const liveAcc = typeof accounts !== "undefined" && Array.isArray(accounts) ? accounts : [];
+    const liveMt = typeof monthlyTransfers !== "undefined" && Array.isArray(monthlyTransfers) ? monthlyTransfers : [];
+    const acc = item.accountId ? liveAcc.find((a) => a.id === item.accountId) : null;
+    const mt = item.transferId ? liveMt.find((t) => t.id === item.transferId) : null;
+    const items = [];
+
+    if (item.type === "Account Close" && acc) {
+      items.push({ label: "Mark as Closed…", action: () => completeAccountClose(acc) });
+      items.push({ label: "Quick-Log Deposit / Bonus…", action: () => quickLogTransaction(acc) });
+      items.push({ label: "Copy Offer Summary", action: () => copyOfferSummary(acc) });
+      items.push({ label: "Edit Account", action: () => typeof editAccount === "function" && editAccount(acc.id) });
+      items.push("---");
+      items.push({
+        label: "Remove Planned Close Date",
+        danger: true,
+        action: () => {
+          const prev = { closeDate: acc.closeDate, planToClose: acc.planToClose };
+          acc.closeDate = "";
+          acc.planToClose = false;
+          google.script.run.withSuccessHandler(() => {
+            if (typeof checkAutoSatisfaction === "function") checkAutoSatisfaction(true);
+            showUndoToast("Planned close date removed", () => {
+              Object.assign(acc, prev);
+              google.script.run.withSuccessHandler(() => syncAfterUpdate("Close date restored")).updateAccount(acc);
+            });
+          }).updateAccount(acc);
+        },
+      });
+    } else if (item.type === "Direct Deposit" && acc) {
+      items.push({ label: "Mark as Completed…", action: () => completeDirectDeposit(acc) });
+      items.push({ label: "Quick-Log Deposit / Bonus…", action: () => quickLogTransaction(acc) });
+      items.push({ label: "Copy Offer Summary", action: () => copyOfferSummary(acc) });
+      items.push({ label: "Edit Account", action: () => typeof editAccount === "function" && editAccount(acc.id) });
+    } else if (item.type === "Fee" && acc) {
+      items.push({ label: "Mark Fee Satisfied…", action: () => completeFee(acc) });
+      items.push({ label: "Quick-Log Deposit / Bonus…", action: () => quickLogTransaction(acc) });
+      items.push({ label: "Copy Offer Summary", action: () => copyOfferSummary(acc) });
+      items.push({ label: "Edit Fee Requirement", action: () => typeof editFeeRequirement === "function" && editFeeRequirement(acc.id) });
+      items.push({ label: "Edit Account", action: () => typeof editAccount === "function" && editAccount(acc.id) });
+      items.push("---");
+      items.push({
+        label: "Dismiss Fee Alert",
+        danger: true,
+        action: () => {
+          const prev = { feeOverdueDismissed: acc.feeOverdueDismissed, feeOverdueDismissedDate: acc.feeOverdueDismissedDate };
+          acc.feeOverdueDismissed = true;
+          acc.feeOverdueDismissedDate = todayISO();
+          google.script.run.withSuccessHandler(() => {
+            if (typeof checkAutoSatisfaction === "function") checkAutoSatisfaction(true);
+            showUndoToast("Fee alert dismissed", () => {
+              Object.assign(acc, prev);
+              google.script.run.withSuccessHandler(() => syncAfterUpdate("Alert restored")).updateAccount(acc);
+            });
+          }).updateAccount(acc);
+        },
+      });
+    } else if (item.type === "Transfer" && mt) {
+      items.push({ label: "Mark Transfer Done…", action: () => completeTransfer(mt) });
+      items.push({
+        label: "Edit Transfer",
+        action: () => {
+          navigate("transfers", { allowAdvanced: true });
+          if (typeof editMonthlyTransfer === "function") editMonthlyTransfer(mt.id);
+        },
+      });
+      items.push("---");
+      items.push({
+        label: "Dismiss Transfer Alert",
+        danger: true,
+        action: () => {
+          const prev = mt.overdueDismissed;
+          mt.overdueDismissed = true;
+          google.script.run.withSuccessHandler(() => {
+            if (typeof checkAutoSatisfaction === "function") checkAutoSatisfaction(true);
+            showUndoToast("Transfer alert dismissed", () => {
+              mt.overdueDismissed = prev;
+              google.script.run.withSuccessHandler(() => syncAfterUpdate("Alert restored")).updateMonthlyTransfer(mt);
+            });
+          }).updateMonthlyTransfer(mt);
+        },
+      });
+    }
+    return items;
+  }
+
+  function enhanceUpcomingInterventions() {
+    if (activePage() !== "dashboard") return;
+    const rows = document.querySelectorAll("#upcoming-interventions-card .bv-intervention-row");
+    const list = window.bvVisibleInterventions || [];
+    if (!rows.length || !list.length) return;
+
+    rows.forEach((row, idx) => {
+      if (row.dataset.bvIvBound === "1") return;
+      const item = list[idx];
+      if (!item) return;
+      row.dataset.bvIvBound = "1";
+
+      row.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        showCtxMenu(e.clientX, e.clientY, buildInterventionActions(item));
+      });
+
+      const right = row.lastElementChild;
+      if (right && !right.querySelector(".bv-row-menu-btn")) {
+        const wrap = document.createElement("div");
+        wrap.className = "bv-iv-right";
+        while (right.firstChild) wrap.appendChild(right.firstChild);
+        const more = document.createElement("button");
+        more.type = "button";
+        more.className = "bv-row-menu-btn";
+        more.textContent = "⋯";
+        more.title = "Mark done, edit, or dismiss (right-click)";
+        more.onclick = (e) => {
+          e.stopPropagation();
+          const r = more.getBoundingClientRect();
+          showCtxMenu(r.right - 200, r.bottom + 6, buildInterventionActions(item));
+        };
+        wrap.appendChild(more);
+        right.appendChild(wrap);
+      }
+    });
+  }
+
+  // --- Right-click context menu on Account cards (Quick-Log + Copy Summary) ---
+  function bvRefreshMediaCounts(cb) {
+    if (!window.google || !google.script || !google.script.run) return;
+    google.script.run.withSuccessHandler((counts) => {
+      bvInboxCounts = counts && typeof counts === "object" ? counts : {};
+      bvCountsLoaded = true;
+      bvPaintAccountCardBadges();
+      if (typeof cb === "function") cb(bvInboxCounts);
+    }).bvInboxCountsByAccount();
+  }
+
+  function bvPaintAccountCardBadges() {
+    if (!["dashboard", "accounts"].includes(activePage())) return;
+    const liveAcc = typeof accounts !== "undefined" && Array.isArray(accounts) ? accounts : [];
+    document.querySelectorAll("#dash-grid .account-card, #bv-bank-grid .account-card").forEach((card) => {
+      const nameEl = card.querySelector("strong");
+      const title = nameEl ? nameEl.textContent.trim() : "";
+      const acc = liveAcc.find((a) => (a.accountName || a.bank) === title);
+      if (!acc) return;
+      const count = bvInboxCounts[acc.id] || 0;
+      let badge = card.querySelector(".bv-acc-media-badge");
+      if (count <= 0) {
+        if (badge) badge.remove();
+        return;
+      }
+      if (!badge) {
+        badge = document.createElement("button");
+        badge.type = "button";
+        badge.className = "bv-acc-media-badge";
+        badge.title = "View attached screenshots";
+        badge.onclick = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          bvOpenAccountScreenshots(acc.id);
+        };
+        if (nameEl && nameEl.parentElement) nameEl.insertAdjacentElement("afterend", badge);
+        else card.appendChild(badge);
+      }
+      badge.textContent = `📎 ${count}`;
+    });
+  }
+
+  function enhanceAccountCards() {
+    if (!["dashboard", "accounts"].includes(activePage())) return;
+    if (!bvCountsLoaded) bvRefreshMediaCounts();
+    else bvPaintAccountCardBadges();
+    const liveAcc = typeof accounts !== "undefined" && Array.isArray(accounts) ? accounts : [];
+    document.querySelectorAll("#dash-grid .account-card, #bv-bank-grid .account-card").forEach((card) => {
+      if (card.dataset.bvAccCtx === "1") return;
+      card.dataset.bvAccCtx = "1";
+      card.title = "Click to edit · Right-click for Quick-Log or Copy Summary";
+      card.addEventListener("contextmenu", (e) => {
+        const nameEl = card.querySelector("strong");
+        const title = nameEl ? nameEl.textContent.trim() : "";
+        const acc = liveAcc.find((a) => (a.accountName || a.bank) === title);
+        if (!acc) return;
+        e.preventDefault();
+        e.stopPropagation();
+        showCtxMenu(e.clientX, e.clientY, [
+          { label: "Quick-Log Deposit / Bonus…", action: () => quickLogTransaction(acc) },
+          { label: "View Screenshots…", action: () => bvOpenAccountScreenshots(acc.id) },
+          { label: "Copy Offer Summary", action: () => copyOfferSummary(acc) },
+          { label: "Edit Account", action: () => typeof editAccount === "function" && editAccount(acc.id) },
+        ]);
+      });
+    });
+  }
+
+  // --- #4 Annual Tax Summary Card ---
+  function enhanceAnnualTaxSummary() {
+    if (activePage() !== "taxes") return;
+    const rows = typeof bvIncomeRows !== "undefined" && Array.isArray(bvIncomeRows) ? bvIncomeRows : [];
+    if (!rows.length) return;
+    const content = document.getElementById("content");
+    if (!content) return;
+    const existing = document.getElementById("bv-tax-summary-grid");
+    const sig = `${rows.length}_${rows.reduce((s, r) => s + (Number(r.countedIncome) || 0), 0)}`;
+    if (existing && existing.dataset.sig === sig) return;
+    if (existing) existing.remove();
+
+    const byYear = {};
+    rows.forEach((e) => {
+      const y = e.taxYear || "Unassigned";
+      if (!byYear[y]) byYear[y] = { received: 0, expected: 0, forms: {} };
+      if (e.status === "Received") {
+        const amt = Number(e.amount) || 0;
+        byYear[y].received += amt;
+        const form = (e.taxForm || "Unknown").startsWith("Other") ? "Other / None" : (e.taxForm || "Unknown");
+        byYear[y].forms[form] = (byYear[y].forms[form] || 0) + amt;
+      } else if (e.status === "Expected") {
+        byYear[y].expected += Number(e.amount) || 0;
+      }
+    });
+
+    const years = Object.keys(byYear).sort((a, b) => String(b).localeCompare(String(a)));
+    const grid = document.createElement("div");
+    grid.id = "bv-tax-summary-grid";
+    grid.className = "bv-tax-summary-grid";
+    grid.dataset.sig = sig;
+
+    years.forEach((y) => {
+      const d = byYear[y];
+      const formRows = Object.entries(d.forms)
+        .sort((a, b) => b[1] - a[1])
+        .map(([f, val]) => `<div class="bv-tax-year-row"><span>${esc(f)}</span><strong>$${val.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></div>`)
+        .join("");
+      const expRow = d.expected > 0
+        ? `<div class="bv-tax-year-row" style="margin-top:4px;padding-top:4px;border-top:1px dashed rgba(255,255,255,0.08);"><span>Expected</span><strong>$${d.expected.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></div>`
+        : "";
+      const card = document.createElement("div");
+      card.className = "bv-tax-year-card";
+      card.innerHTML = `
+        <div class="bv-tax-year-head">
+          <span class="bv-tax-year-label">${esc(y)} Tax Year</span>
+          <span class="bv-tax-year-total">$${d.received.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+        </div>
+        <div class="bv-tax-year-rows">${formRows || `<div class="bv-tax-year-row"><span>No received income</span><strong>$0.00</strong></div>`}${expRow}</div>
+      `;
+      grid.appendChild(card);
+    });
+
+    const toolbar = content.querySelector(".bv-dt-toolbar");
+    if (toolbar) toolbar.insertAdjacentElement("afterend", grid);
+    else content.appendChild(grid);
+  }
+
+  // --- #5 Re-eligibility Countdown Badges ---
+  function enhanceReeligibilityCountdowns() {
+    if (activePage() !== "reeligibility") return;
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    document.querySelectorAll("#reeligibility-body tr").forEach((tr) => {
+      const td = tr.children[5]; // Re-eligible Date column
+      if (!td || td.querySelector(".bv-elig-badge")) return;
+      const text = td.textContent.trim();
+      if (!text || text === "—") return;
+      const parsed = new Date(text);
+      if (isNaN(parsed.getTime())) return;
+      parsed.setHours(0, 0, 0, 0);
+      const diff = Math.round((parsed - today) / 86400000);
+      const badge = document.createElement("span");
+      if (diff <= 0) {
+        badge.className = "bv-elig-badge bv-elig-now";
+        badge.textContent = "Eligible now";
+      } else if (diff <= 60) {
+        badge.className = "bv-elig-badge bv-elig-soon";
+        badge.textContent = `In ${diff}d`;
+      } else {
+        const mo = Math.round(diff / 30);
+        badge.className = "bv-elig-badge bv-elig-later";
+        badge.textContent = `In ~${mo} mo`;
+      }
+      td.appendChild(badge);
+    });
+  }
+
+  // ============================================================================
+  // Screenshot Inbox / Pending Banking Entries Dropzone
+  // ============================================================================
+  function updateInboxBadge(items) {
+    const b = document.getElementById("bv-inbox-count");
+    const pendingCount = (items || []).filter((i) => !i.done).length;
+    if (b) b.textContent = pendingCount > 0 ? String(pendingCount) : "";
+  }
+
+  function refreshInboxBadge() {
+    if (!window.google || !google.script || !google.script.run) return;
+    google.script.run.withSuccessHandler((items) => {
+      bvInboxItems = items || [];
+      updateInboxBadge(bvInboxItems);
+    }).bvInboxList();
+  }
+
+  function bvCloseShotPicker() {
+    if (bvActiveShotPicker) { bvActiveShotPicker.remove(); bvActiveShotPicker = null; }
+  }
+  document.addEventListener("click", (e) => {
+    if (bvActiveShotPicker && !bvActiveShotPicker.contains(e.target) && !e.target.closest(".bv-shot-assign-btn")) {
+      bvCloseShotPicker();
+    }
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") bvCloseShotPicker(); });
+
+  function bvGetBankAccountsGrouped() {
+    const live = typeof accounts !== "undefined" && Array.isArray(accounts) ? accounts : [];
+    const banks = live.filter((a) => !a.portalOfferId && a.recordKind !== "legacyPortal");
+    const active = banks.filter((a) => a.status === "active").sort((a, b) => String(a.accountName || a.bank || "").localeCompare(String(b.accountName || b.bank || "")));
+    const inactive = banks.filter((a) => a.status !== "active").sort((a, b) => String(a.accountName || a.bank || "").localeCompare(String(b.accountName || b.bank || "")));
+    return { all: banks, active, inactive };
+  }
+
+  function bvAccountDisplayName(accId) {
+    const live = typeof accounts !== "undefined" && Array.isArray(accounts) ? accounts : [];
+    const acc = live.find((a) => a.id === accId);
+    return acc ? (acc.accountName || acc.bank || accId) : accId;
+  }
+
+  function bvFormatShotDate(dtStr) {
+    const s = String(dtStr || "").trim();
+    const m = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[\sT]+(\d{2}):(\d{2}))?/);
+    if (!m) return s || "Unknown date";
+    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const mo = months[Math.max(0, Math.min(11, parseInt(m[2], 10) - 1))];
+    const day = parseInt(m[3], 10);
+    if (!m[4]) return `${mo} ${day}, ${m[1]}`;
+    let hr = parseInt(m[4], 10);
+    const ampm = hr >= 12 ? "PM" : "AM";
+    hr = hr % 12 || 12;
+    return `${mo} ${day}, ${m[1]} · ${hr}:${m[5]} ${ampm}`;
+  }
+
+  function bvShotMonthLabel(dtStr) {
+    const m = String(dtStr || "").match(/^(\d{4})-(\d{2})/);
+    if (!m) return "Undated";
+    const months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    return `${months[Math.max(0, Math.min(11, parseInt(m[2], 10) - 1))]} ${m[1]}`;
+  }
+
+  function bvToDateTimeLocalVal(dtStr) {
+    const m = String(dtStr || "").match(/^(\d{4}-\d{2}-\d{2})(?:[\sT]+(\d{2}:\d{2}))?/);
+    if (!m) return "";
+    return `${m[1]}T${m[2] || "12:00"}`;
+  }
+
+  function bvOpenAccountScreenshots(accId) {
+    if (!accId || typeof editAccount !== "function") return;
+    bvInboxOpen = false;
+    editAccount(accId);
+    setTimeout(() => {
+      injectAccountScreenshotsSection();
+      if (typeof window.bvAccOpenSection === "function") window.bvAccOpenSection("screenshots");
+      const sec = document.querySelector('[data-bv-acc-section="screenshots"]');
+      if (sec) sec.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 60);
+  }
+
+  function bvRenderDateRow(item, onUpdated) {
+    const row = document.createElement("div");
+    row.className = "bv-shot-date-row";
+    const effective = item.capturedAt || item.createdAt || "";
+    const isManual = item.dateSource === "manual";
+    const isExif = item.dateSource === "exif";
+    const tag = isManual ? "Edited" : (isExif ? "Original" : "Imported");
+    const tip = `Screenshot date: ${effective || "unknown"}\nImported: ${item.createdAt || "unknown"}\nClick to edit date`;
+
+    const drawRead = () => {
+      row.innerHTML = "";
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "bv-shot-date-btn";
+      btn.title = tip;
+      btn.innerHTML = `<span>${esc(bvFormatShotDate(effective))}</span><span class="bv-shot-date-tag">${tag}</span>`;
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        row.innerHTML = "";
+        const inp = document.createElement("input");
+        inp.type = "datetime-local";
+        inp.className = "bv-shot-date-input";
+        inp.value = bvToDateTimeLocalVal(effective);
+        const save = () => {
+          const val = (inp.value || "").replace("T", " ").slice(0, 16);
+          if (!val || val === effective) { drawRead(); return; }
+          google.script.run.withSuccessHandler((res) => {
+            if (res && res.ok) {
+              item.capturedAt = res.capturedAt;
+              item.dateSource = res.dateSource;
+              if (typeof showToast === "function") showToast("Screenshot date updated");
+              if (typeof onUpdated === "function") onUpdated();
+            }
+            drawRead();
+          }).bvInboxUpdateDate(item.id, val);
+        };
+        inp.onkeydown = (ev) => {
+          if (ev.key === "Enter") { ev.preventDefault(); save(); }
+          if (ev.key === "Escape") drawRead();
+        };
+        inp.onblur = save;
+        row.appendChild(inp);
+        inp.focus();
+      };
+      row.appendChild(btn);
+      if (item.done && item.doneAt) {
+        const doneEl = document.createElement("span");
+        doneEl.style.fontSize = "11px";
+        doneEl.textContent = `Done ${item.doneAt.slice(5, 10)}`;
+        row.appendChild(doneEl);
+      }
+    };
+    drawRead();
+    return row;
+  }
+
+  function bvOpenAccountPicker(anchorEl, item, onChanged) {
+    bvCloseShotPicker();
+    const pop = document.createElement("div");
+    pop.className = "bv-shot-picker-pop";
+    pop.innerHTML = `
+      <input type="text" class="bv-shot-picker-search" placeholder="Search accounts…" />
+      <div class="bv-shot-picker-list"></div>
+    `;
+    document.body.appendChild(pop);
+    bvActiveShotPicker = pop;
+
+    const search = pop.querySelector(".bv-shot-picker-search");
+    const list = pop.querySelector(".bv-shot-picker-list");
+    const { active, inactive } = bvGetBankAccountsGrouped();
+
+    const draw = () => {
+      const q = (search.value || "").trim().toLowerCase();
+      const selected = new Set(Array.isArray(item.accountIds) ? item.accountIds : []);
+      list.innerHTML = "";
+      const addGroup = (label, arr) => {
+        const filtered = arr.filter((a) => !q || String(a.accountName || a.bank || "").toLowerCase().includes(q));
+        if (!filtered.length) return;
+        const g = document.createElement("div");
+        g.className = "bv-shot-picker-group";
+        g.textContent = `${label} (${filtered.length})`;
+        list.appendChild(g);
+        filtered.forEach((a) => {
+          const lbl = document.createElement("label");
+          lbl.className = "bv-shot-picker-row";
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.checked = selected.has(a.id);
+          cb.onchange = () => {
+            const next = new Set(Array.isArray(item.accountIds) ? item.accountIds : []);
+            if (cb.checked) next.add(a.id);
+            else next.delete(a.id);
+            const nextArr = Array.from(next);
+            item.accountIds = nextArr;
+            google.script.run.withSuccessHandler(() => {
+              bvRefreshMediaCounts();
+              if (typeof onChanged === "function") onChanged();
+            }).bvInboxUpdateAccounts(item.id, nextArr);
+          };
+          const nm = document.createElement("span");
+          nm.textContent = a.accountName || a.bank || a.id;
+          lbl.appendChild(cb);
+          lbl.appendChild(nm);
+          list.appendChild(lbl);
+        });
+      };
+      addGroup("Active Accounts", active);
+      addGroup("Inactive Accounts", inactive);
+      if (!list.children.length) {
+        list.innerHTML = `<div style="padding:10px;font-size:12px;color:var(--muted);text-align:center;">No matching accounts.</div>`;
+      }
+    };
+    search.addEventListener("input", draw);
+    draw();
+
+    const r = anchorEl.getBoundingClientRect();
+    const pr = pop.getBoundingClientRect();
+    const left = Math.max(8, Math.min(r.left, window.innerWidth - pr.width - 12));
+    const top = r.bottom + pr.height + 12 > window.innerHeight ? Math.max(8, r.top - pr.height - 6) : r.bottom + 6;
+    pop.style.left = left + "px";
+    pop.style.top = top + "px";
+    setTimeout(() => search.focus(), 20);
+  }
+
+  function bvRenderAccountChipPicker(item, onChanged) {
+    const wrap = document.createElement("div");
+    wrap.className = "bv-shot-chips";
+    const live = typeof accounts !== "undefined" && Array.isArray(accounts) ? accounts : [];
+    const draw = () => {
+      wrap.innerHTML = "";
+      const ids = Array.isArray(item.accountIds) ? item.accountIds : [];
+      ids.forEach((aid) => {
+        const acc = live.find((a) => a.id === aid);
+        const chip = document.createElement("span");
+        chip.className = "bv-shot-chip" + (acc && acc.status !== "active" ? " is-inactive" : "");
+        const nm = document.createElement("span");
+        nm.className = "bv-shot-chip-name";
+        nm.textContent = acc ? (acc.accountName || acc.bank || aid) : aid;
+        nm.title = "Open account screenshots";
+        nm.onclick = (e) => { e.stopPropagation(); if (acc) bvOpenAccountScreenshots(acc.id); };
+        const x = document.createElement("button");
+        x.type = "button";
+        x.className = "bv-shot-chip-x";
+        x.textContent = "×";
+        x.title = "Unassign account";
+        x.onclick = (e) => {
+          e.stopPropagation();
+          const nextArr = (Array.isArray(item.accountIds) ? item.accountIds : []).filter((id) => id !== aid);
+          item.accountIds = nextArr;
+          google.script.run.withSuccessHandler(() => {
+            bvRefreshMediaCounts();
+            draw();
+            if (typeof onChanged === "function") onChanged();
+          }).bvInboxUpdateAccounts(item.id, nextArr);
+        };
+        chip.appendChild(nm);
+        chip.appendChild(x);
+        wrap.appendChild(chip);
+      });
+      const addBtn = document.createElement("button");
+      addBtn.type = "button";
+      addBtn.className = "bv-shot-assign-btn";
+      addBtn.textContent = ids.length ? "+ Tag" : "+ Assign account";
+      addBtn.onclick = (e) => {
+        e.stopPropagation();
+        bvOpenAccountPicker(addBtn, item, () => {
+          draw();
+          if (typeof onChanged === "function") onChanged();
+        });
+      };
+      wrap.appendChild(addBtn);
+    };
+    draw();
+    return wrap;
+  }
+
+  function injectInboxNav() {
+    const nav = document.querySelector(".sidebar .nav");
+    if (!nav) return;
+    if (!document.getElementById("bv-nav-inbox")) {
+      window.__bvOpenInbox = openInboxPage;
+      const item = document.createElement("div");
+      item.id = "bv-nav-inbox";
+      item.className = "nav-item";
+      item.setAttribute("onclick", "window.__bvOpenInbox && window.__bvOpenInbox()");
+      item.innerHTML = `📥 Media &amp; Inbox <span id="bv-inbox-count" class="bv-inbox-badge"></span>`;
+      const first = nav.firstElementChild;
+      if (first && first.nextSibling) nav.insertBefore(item, first.nextSibling);
+      else nav.appendChild(item);
+      refreshInboxBadge();
+    }
+  }
+
+  function bvFormatBytes(bytes) {
+    const b = Math.max(0, Number(bytes) || 0);
+    if (b >= 1048576) return (b / 1048576).toFixed(b >= 10485760 ? 0 : 1) + " MB";
+    if (b >= 1024) return Math.round(b / 1024) + " KB";
+    return b + " B";
+  }
+
+  function bvOpenFolder(which) {
+    if (window.__bvOfflineApp || window.__bvScriptable) return;
+    if (!window.google || !google.script || !google.script.run || !google.script.run.bvOpenStorageFolder) return;
+    google.script.run.withSuccessHandler((res) => {
+      if (res && !res.ok && typeof showToast === "function") showToast(res.error || "Could not open folder");
+    }).withFailureHandler((e) => {
+      if (typeof showToast === "function") showToast("Could not open folder: " + (e && e.message ? e.message : e));
+    }).bvOpenStorageFolder(which);
+  }
+
+  function bvRefreshStorageButton() {
+    // Storage summary now lives in Settings -> Storage Folders (keeps Media & Inbox header clean)
+    const info = document.getElementById("bv-settings-storage-meta");
+    if (!info || window.__bvOfflineApp || window.__bvScriptable) return;
+    if (!window.google || !google.script || !google.script.run || !google.script.run.bvInboxStorageStats) return;
+    google.script.run.withSuccessHandler((st) => {
+      if (!info.isConnected || !st) return;
+      const thumbStr = bvFormatBytes(st.allProfilesThumbBytes || st.thumbBytes || 0);
+      const count = Number(st.allProfilesTotalCount || st.totalCount || 0);
+      const trashN = Number(st.mediaTrashCount || 0);
+      info.textContent = `${count} screenshot preview${count === 1 ? "" : "s"} (900px) · ${thumbStr} local + mirrored to iPhone Scriptable.` +
+        (trashN > 0 ? ` (${trashN} retired full-res file${trashN === 1 ? "" : "s"} waiting in iCloud media_trash.)` : "");
+      const trashBtn = document.getElementById("bv-open-icloud-trash");
+      if (trashBtn) trashBtn.style.display = trashN > 0 ? "inline-flex" : "none";
+    }).bvInboxStorageStats();
+  }
+
+  function openInboxLightbox(item) {
+    const existing = document.getElementById("bv-note-modal");
+    if (existing) existing.remove();
+    const isDesktop = !(window.__bvOfflineApp || window.__bvScriptable);
+    const accNames = (Array.isArray(item.accountIds) ? item.accountIds : []).map(bvAccountDisplayName);
+    const metaParts = [
+      bvFormatShotDate(item.capturedAt || item.createdAt),
+      item.createdAt && item.capturedAt && item.capturedAt !== item.createdAt ? `Imported ${item.createdAt}` : null,
+      accNames.length ? `Accounts: ${accNames.join(", ")}` : null,
+    ].filter(Boolean);
+    const wrap = document.createElement("div");
+    wrap.id = "bv-note-modal";
+    wrap.className = "bv-note-modal-backdrop";
+    wrap.innerHTML = `
+      <div class="bv-note-modal-card" style="width:min(920px,94vw);max-height:90vh;">
+        <div class="bv-note-modal-head">
+          <h3>${esc(item.note ? item.note.slice(0, 60) : (item.originalName || "Screenshot"))}</h3>
+          <button type="button" class="bv-acc-close" aria-label="Close">×</button>
+        </div>
+        <div class="bv-note-modal-body bv-lb-stage" id="bv-lb-stage">
+          <img id="bv-lb-img" class="bv-lb-img" ${item.thumbKey ? `data-bv-thumb="${esc(item.thumbKey)}" ` : ""}src="${item.dataUrl}" alt="Screenshot" draggable="false" />
+        </div>
+        <div class="bv-note-modal-foot" style="justify-content:space-between;gap:12px;flex-wrap:wrap;">
+          <span style="font-size:12.5px;color:var(--muted);">${esc(metaParts.join(" · "))}</span>
+          <div style="display:flex;align-items:center;gap:10px;">
+            ${isDesktop ? `<button type="button" class="bv-lb-zoom-pill" id="bv-lb-zoom-pill" title="Click to reset zoom (or press Escape)">100%</button>` : (item.readOnlyArchive ? `<span class="bv-lb-status-pill">☁ Read-only preview</span>` : "")}
+            <button type="button" class="btn btn-primary" id="bv-lb-close">Done</button>
+          </div>
+        </div>
+      </div>
+    `;
+    const stage = wrap.querySelector("#bv-lb-stage");
+    const imgEl = wrap.querySelector("#bv-lb-img");
+    const zoomPill = wrap.querySelector("#bv-lb-zoom-pill");
+
+    let closed = false;
+    let scale = 1;
+    let tx = 0;
+    let ty = 0;
+    let dragging = false;
+    let dragStartX = 0;
+    let dragStartY = 0;
+    let dragOrigTx = 0;
+    let dragOrigTy = 0;
+    let sawWheelPinch = false;
+    let gestureStartScale = 1;
+
+    const clampPan = () => {
+      if (scale <= 1.001) { tx = 0; ty = 0; return; }
+      const sRect = stage.getBoundingClientRect();
+      const baseW = imgEl.offsetWidth || sRect.width;
+      const baseH = imgEl.offsetHeight || sRect.height;
+      const maxX = Math.max(0, (baseW * scale - sRect.width) / 2 + 40);
+      const maxY = Math.max(0, (baseH * scale - sRect.height) / 2 + 40);
+      tx = Math.max(-maxX, Math.min(maxX, tx));
+      ty = Math.max(-maxY, Math.min(maxY, ty));
+    };
+
+    const applyTransform = (animate) => {
+      imgEl.style.transition = animate ? "transform 0.2s cubic-bezier(0.16, 1, 0.3, 1)" : "none";
+      imgEl.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${scale})`;
+      const zoomed = scale > 1.02;
+      stage.classList.toggle("is-zoomed", zoomed);
+      if (zoomPill) {
+        if (zoomed) {
+          zoomPill.textContent = `${scale.toFixed(1)}× · Esc to reset`;
+          zoomPill.classList.add("is-active");
+        } else {
+          zoomPill.textContent = "Pinch or double-click to zoom";
+          zoomPill.classList.remove("is-active");
+        }
+      }
+    };
+
+    const resetZoom = (animate) => {
+      scale = 1;
+      tx = 0;
+      ty = 0;
+      applyTransform(animate !== false);
+    };
+
+    const zoomAt = (nextScale, clientX, clientY, animate) => {
+      const clamped = Math.max(1, Math.min(4, nextScale));
+      if (clamped <= 1.01) { resetZoom(animate); return; }
+      const sRect = stage.getBoundingClientRect();
+      const ox = clientX - (sRect.left + sRect.width / 2);
+      const oy = clientY - (sRect.top + sRect.height / 2);
+      const ratio = clamped / scale;
+      tx = ox - (ox - tx) * ratio;
+      ty = oy - (oy - ty) * ratio;
+      scale = clamped;
+      clampPan();
+      applyTransform(animate);
+    };
+
+    const onKey = (e) => {
+      if (e.key === "Escape" || e.key === "Esc" || e.keyCode === 27) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (isDesktop && scale > 1.02) resetZoom(true);
+        else close();
+      }
+    };
+
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      window.removeEventListener("keydown", onKey, true);
+      if (isDesktop) {
+        window.removeEventListener("pointermove", onPanMove);
+        window.removeEventListener("pointerup", onPanUp);
+        window.removeEventListener("pointercancel", onPanUp);
+      }
+      wrap.remove();
+    };
+
+    const onPanMove = (e) => {
+      if (!dragging) return;
+      tx = dragOrigTx + (e.clientX - dragStartX);
+      ty = dragOrigTy + (e.clientY - dragStartY);
+      clampPan();
+      applyTransform(false);
+    };
+
+    const onPanUp = () => {
+      if (!dragging) return;
+      dragging = false;
+      stage.classList.remove("is-panning");
+    };
+
+    // Mac-only trackpad pinch, double-click zoom & drag-to-pan (keeps mobile iOS scrolling untouched)
+    if (isDesktop) {
+      applyTransform(false);
+      if (zoomPill) zoomPill.onclick = () => resetZoom(true);
+
+      stage.addEventListener("dblclick", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (scale > 1.02) resetZoom(true);
+        else zoomAt(2.25, e.clientX, e.clientY, true);
+      });
+
+      stage.addEventListener("wheel", (e) => {
+        if (e.ctrlKey || e.metaKey) {
+          e.preventDefault();
+          e.stopPropagation();
+          sawWheelPinch = true;
+          const factor = Math.exp(-e.deltaY * 0.012);
+          zoomAt(scale * factor, e.clientX, e.clientY, false);
+        } else if (scale > 1.02) {
+          e.preventDefault();
+          e.stopPropagation();
+          tx -= e.deltaX;
+          ty -= e.deltaY;
+          clampPan();
+          applyTransform(false);
+        }
+      }, { passive: false });
+
+      stage.addEventListener("gesturestart", (e) => {
+        e.preventDefault();
+        gestureStartScale = scale;
+      }, { passive: false });
+
+      stage.addEventListener("gesturechange", (e) => {
+        e.preventDefault();
+        if (sawWheelPinch) return;
+        const rect = stage.getBoundingClientRect();
+        zoomAt(gestureStartScale * (e.scale || 1), rect.left + rect.width / 2, rect.top + rect.height / 2, false);
+      }, { passive: false });
+
+      stage.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0 || scale <= 1.02) return;
+        e.preventDefault();
+        dragging = true;
+        dragStartX = e.clientX;
+        dragStartY = e.clientY;
+        dragOrigTx = tx;
+        dragOrigTy = ty;
+        stage.classList.add("is-panning");
+      });
+      window.addEventListener("pointermove", onPanMove);
+      window.addEventListener("pointerup", onPanUp);
+      window.addEventListener("pointercancel", onPanUp);
+    }
+
+    window.addEventListener("keydown", onKey, true);
+    wrap.addEventListener("click", (e) => { if (e.target === wrap) close(); });
+    wrap.querySelector(".bv-acc-close").onclick = close;
+    wrap.querySelector("#bv-lb-close").onclick = close;
+    document.body.appendChild(wrap);
+
+    if (item.readOnlyArchive && item.thumbName && typeof window.__bvRequestThumb === "function") {
+      window.__bvRequestThumb(item.profileId || "default", item.thumbName);
+    }
+  }
+
+  function saveInboxFile(file, opts) {
+    if (!file || !file.type.startsWith("image/")) {
+      if (typeof showToast === "function") showToast("Drop or paste an image screenshot");
+      return;
+    }
+    const o = opts || {};
+    const reader = new FileReader();
+    reader.onload = () => {
+      const payload = { dataUrl: reader.result, originalName: file.name || "Pasted screenshot", note: o.note || "" };
+      if (Array.isArray(o.accountIds) && o.accountIds.length) payload.accountIds = o.accountIds;
+      google.script.run.withSuccessHandler(() => {
+        if (typeof showToast === "function") showToast(o.accountIds && o.accountIds.length ? "Screenshot attached to account" : "Saved to Inbox");
+        bvRefreshMediaCounts();
+        if (typeof o.onDone === "function") o.onDone();
+        else if (bvInboxOpen) openInboxPage();
+        else refreshInboxBadge();
+      }).withFailureHandler((e) => {
+        if (typeof showToast === "function") showToast("Save failed: " + e.message);
+      }).bvInboxSave(payload);
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function openInboxPage() {
+    bvInboxOpen = true;
+    bvCleanupStalePageArtifacts("inbox");
+    document.querySelectorAll(".nav-item").forEach((el) => el.classList.toggle("active", el.id === "bv-nav-inbox"));
+    bvSyncNavPill();
+    const content = document.getElementById("content");
+    if (!content) return;
+    const isMobileOffline = !!(window.__bvOfflineApp || window.__bvScriptable);
+
+    const { active, inactive } = bvGetBankAccountsGrouped();
+    const accOpts = [
+      `<option value="all"${bvInboxAccountFilter === "all" ? " selected" : ""}>All Accounts</option>`,
+      `<option value="unassigned"${bvInboxAccountFilter === "unassigned" ? " selected" : ""}>Unassigned Only</option>`,
+    ];
+    if (active.length) {
+      accOpts.push(`<optgroup label="Active Accounts">`);
+      active.forEach((a) => accOpts.push(`<option value="${esc(a.id)}"${bvInboxAccountFilter === a.id ? " selected" : ""}>${esc(a.accountName || a.bank || a.id)}</option>`));
+      accOpts.push(`</optgroup>`);
+    }
+    if (inactive.length) {
+      accOpts.push(`<optgroup label="Inactive Accounts">`);
+      inactive.forEach((a) => accOpts.push(`<option value="${esc(a.id)}"${bvInboxAccountFilter === a.id ? " selected" : ""}>${esc(a.accountName || a.bank || a.id)}</option>`));
+      accOpts.push(`</optgroup>`);
+    }
+
+    content.innerHTML = `
+      <div class="header bv-inbox-header">
+        <div class="bv-inbox-head-title">
+          <div class="page-title">Media &amp; Inbox</div>
+          ${isMobileOffline ? "" : `<span id="bv-inbox-sync-status" class="bv-inbox-sync-sub">${esc(bvLastSyncLabel)}</span>`}
+        </div>
+        <div class="bv-inbox-head-actions">
+          ${isMobileOffline ? "" : `<button type="button" class="btn" id="bv-inbox-sync-btn" title="Check iCloud now for new photos or edits">↻ Sync</button>`}
+          <button type="button" class="btn" onclick="typeof newAccount==='function'&&newAccount()">+ Account</button>
+          <button type="button" class="btn" onclick="if(typeof navigate==='function'){navigate('taxes',{allowAdvanced:true});setTimeout(function(){if(typeof bvIncomeEdit==='function')bvIncomeEdit();},40);}">+ Add Income</button>
+          <button type="button" class="btn btn-primary" id="bv-inbox-upload-btn">+ Add Screenshot</button>
+        </div>
+      </div>
+      <div class="bv-inbox-dropzone bv-drop-slim" id="bv-inbox-drop">
+        <div class="bv-drop-slim-main">
+          <strong>Drop or paste (⌘V) screenshots here</strong>
+          <span>Click to browse · Sorted by original screenshot date</span>
+        </div>
+        <span class="bv-drop-slim-cta">Upload</span>
+        <input type="file" id="bv-inbox-file" accept="image/*" multiple style="display:none;" />
+      </div>
+      <div class="bv-media-toolbar bv-inbox-unified-toolbar">
+        <div class="bv-dt-toggle-group bv-inbox-tabs" id="bv-inbox-tabs">
+          <button type="button" class="bv-dt-toggle-btn${bvInboxFilter === "pending" ? " active" : ""}" data-f="pending">Pending</button>
+          <button type="button" class="bv-dt-toggle-btn${bvInboxFilter === "completed" ? " active" : ""}" data-f="completed">Completed</button>
+          <button type="button" class="bv-dt-toggle-btn${bvInboxFilter === "all" ? " active" : ""}" data-f="all">All</button>
+        </div>
+        <input type="text" class="bv-dt-inline-search" id="bv-inbox-search" placeholder="Search notes, accounts, or dates…" value="${esc(bvInboxSearch)}" />
+        <select class="bv-media-select" id="bv-inbox-acc-sel">${accOpts.join("")}</select>
+      </div>
+      <div id="bv-inbox-results"></div>
+    `;
+
+    const drop = document.getElementById("bv-inbox-drop");
+    const fileInput = document.getElementById("bv-inbox-file");
+    drop.onclick = () => fileInput.click();
+    document.getElementById("bv-inbox-upload-btn").onclick = () => fileInput.click();
+    const syncBtn = document.getElementById("bv-inbox-sync-btn");
+    if (syncBtn) {
+      syncBtn.onclick = () => {
+        syncBtn.disabled = true;
+        bvRunSyncPoll(true, () => { syncBtn.disabled = false; });
+      };
+    }
+    const targetAccountIds = () => (bvInboxAccountFilter !== "all" && bvInboxAccountFilter !== "unassigned" ? [bvInboxAccountFilter] : []);
+    fileInput.onchange = () => {
+      const targetIds = targetAccountIds();
+      Array.from(fileInput.files || []).forEach((f) => saveInboxFile(f, { accountIds: targetIds, onDone: () => openInboxPage() }));
+      fileInput.value = "";
+    };
+    drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("dragover"); });
+    drop.addEventListener("dragleave", () => drop.classList.remove("dragover"));
+    drop.addEventListener("drop", (e) => {
+      e.preventDefault();
+      drop.classList.remove("dragover");
+      const targetIds = targetAccountIds();
+      Array.from(e.dataTransfer.files || []).forEach((f) => saveInboxFile(f, { accountIds: targetIds, onDone: () => openInboxPage() }));
+    });
+
+    const syncTabLabelsAndThumb = () => {
+      const pendingN = bvInboxItems.filter((i) => !i.done).length;
+      const doneN = bvInboxItems.length - pendingN;
+      const totalN = bvInboxItems.length;
+      document.querySelectorAll("#bv-inbox-tabs button").forEach((b) => {
+        const f = b.dataset.f;
+        if (f === "pending") b.textContent = `Pending (${pendingN})`;
+        else if (f === "completed") b.textContent = `Completed (${doneN})`;
+        else b.textContent = `All (${totalN})`;
+        b.classList.toggle("active", f === bvInboxFilter);
+      });
+      if (typeof bvSyncSegThumbs === "function") bvSyncSegThumbs();
+    };
+
+    const drawGrid = () => {
+      const host = document.getElementById("bv-inbox-results");
+      if (!host) return;
+      const q = (bvInboxSearch || "").trim().toLowerCase();
+      const sorted = bvInboxItems.slice().sort((a, b) =>
+        String(b.capturedAt || b.createdAt || "").localeCompare(String(a.capturedAt || a.createdAt || ""))
+      );
+      const filtered = sorted.filter((it) => {
+        if (bvInboxFilter === "pending" && it.done) return false;
+        if (bvInboxFilter === "completed" && !it.done) return false;
+        const ids = Array.isArray(it.accountIds) ? it.accountIds : [];
+        if (bvInboxAccountFilter === "unassigned" && ids.length) return false;
+        if (bvInboxAccountFilter !== "all" && bvInboxAccountFilter !== "unassigned" && !ids.includes(bvInboxAccountFilter)) return false;
+        if (q) {
+          const hay = [it.note, it.originalName, it.capturedAt, it.createdAt, ...ids.map(bvAccountDisplayName)].join(" ").toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+      if (!filtered.length) {
+        let emptyMsg = "No screenshots match the current filters.";
+        if (!bvInboxItems.length) emptyMsg = "No screenshots yet — drop or paste one above.";
+        else if (!q && bvInboxAccountFilter === "all" && bvInboxFilter === "pending") emptyMsg = "Inbox is clear — nothing pending to enter.";
+        else if (!q && bvInboxAccountFilter === "all" && bvInboxFilter === "completed") emptyMsg = "No completed screenshots yet.";
+        host.innerHTML = `<p style="color:var(--muted);text-align:center;padding:28px 0;">${esc(emptyMsg)}</p>`;
+        return;
+      }
+      host.innerHTML = "";
+      let curMonth = null;
+      let grid = null;
+      filtered.forEach((it) => {
+        const ml = bvShotMonthLabel(it.capturedAt || it.createdAt);
+        if (ml !== curMonth) {
+          curMonth = ml;
+          const h = document.createElement("div");
+          h.className = "bv-media-month";
+          h.textContent = ml;
+          host.appendChild(h);
+          grid = document.createElement("div");
+          grid.className = "bv-media-grid";
+          host.appendChild(grid);
+        }
+        const isRO = !!it.readOnlyArchive;
+        const card = document.createElement("div");
+        card.className = "bv-media-card" + (it.done ? " is-done" : "") + (isRO ? " is-readonly" : "");
+        const roAccNames = isRO ? (Array.isArray(it.accountIds) ? it.accountIds : []) : [];
+        card.innerHTML = `
+          <div class="bv-inbox-thumb-wrap">
+            <img ${it.thumbKey ? `data-bv-thumb="${esc(it.thumbKey)}" ` : ""}src="${it.dataUrl}" alt="${it.done ? "Completed screenshot" : "Pending screenshot"}" />
+            <span class="bv-shot-status-pill${it.done ? " is-done" : " is-pending"}">${it.done ? "Done ✓" : "Pending"}</span>
+          </div>
+          <div class="bv-media-card-body">
+            <div class="bv-shot-date-slot"></div>
+            <textarea class="bv-inbox-note" rows="2" ${isRO ? "readonly" : ""} placeholder="${isRO ? "No note" : "What needs to be added or updated?"}">${esc(it.note || "")}</textarea>
+            <div class="bv-shot-chips-slot"></div>
+            <div class="bv-inbox-actions bv-media-card-actions">
+              ${isRO
+                ? `<span class="bv-shot-ro-label">☁ Read-only archive · Edit on Mac</span>`
+                : (it.done
+                  ? `<button type="button" class="btn" data-act="restore">↩ Undo / Pending</button>
+                     <button type="button" class="btn bv-acc-button-danger" style="margin-left:auto;" data-act="del">Delete</button>`
+                  : `<button type="button" class="btn" data-act="acc">+ Account</button>
+                     <button type="button" class="btn" data-act="txn">+ Txn</button>
+                     <button type="button" class="btn" data-act="inc">+ Income</button>
+                     <button type="button" class="btn bv-inbox-done-btn" data-act="done">Done ✓</button>`)}
+            </div>
+          </div>
+        `;
+        card.querySelector(".bv-inbox-thumb-wrap").onclick = () => openInboxLightbox(it);
+        if (isRO) {
+          const dSlot = card.querySelector(".bv-shot-date-slot");
+          dSlot.innerHTML = `<div class="bv-shot-date-row"><span class="bv-shot-ro-date">${esc(bvFormatShotDate(it.capturedAt || it.createdAt))}</span></div>`;
+          const cSlot = card.querySelector(".bv-shot-chips-slot");
+          if (roAccNames.length) {
+            const cw = document.createElement("div");
+            cw.className = "bv-shot-chips";
+            roAccNames.forEach((aid) => {
+              const sp = document.createElement("span");
+              sp.className = "bv-shot-chip";
+              sp.textContent = bvAccountDisplayName(aid);
+              cw.appendChild(sp);
+            });
+            cSlot.appendChild(cw);
+          }
+          if (it.thumbName && typeof window.__bvRequestThumb === "function") {
+            window.__bvRequestThumb(it.profileId || "default", it.thumbName);
+          }
+        } else {
+          card.querySelector(".bv-shot-date-slot").appendChild(bvRenderDateRow(it, () => {
+            syncTabLabelsAndThumb();
+            drawGrid();
+          }));
+          card.querySelector(".bv-shot-chips-slot").appendChild(bvRenderAccountChipPicker(it, () => {
+            if (bvInboxAccountFilter !== "all") drawGrid();
+          }));
+          const noteEl = card.querySelector(".bv-inbox-note");
+          noteEl.onblur = () => {
+            google.script.run.bvInboxUpdateNote(it.id, noteEl.value);
+            it.note = noteEl.value;
+          };
+          if (it.done) {
+            card.querySelector('[data-act="restore"]').onclick = () => {
+              google.script.run.withSuccessHandler(() => {
+                it.done = false;
+                updateInboxBadge(bvInboxItems);
+                bvRefreshMediaCounts();
+                syncTabLabelsAndThumb();
+                drawGrid();
+                if (typeof showToast === "function") showToast("Moved back to Pending");
+              }).bvInboxToggleDone(it.id, false);
+            };
+            card.querySelector('[data-act="del"]').onclick = () => {
+              if (!confirm("Move this screenshot to BonusVault Trash? You can undo or recover it later.")) return;
+              const removed = it;
+              google.script.run.withSuccessHandler(() => {
+                bvInboxItems = bvInboxItems.filter((x) => x.id !== removed.id);
+                updateInboxBadge(bvInboxItems);
+                bvRefreshMediaCounts();
+                syncTabLabelsAndThumb();
+                drawGrid();
+                bvRefreshStorageButton();
+                if (typeof showUndoToast === "function") {
+                  showUndoToast("Moved to Trash", () => {
+                    google.script.run.withSuccessHandler((res) => {
+                      if (res && res.ok) {
+                        if (bvInboxOpen) openInboxPage();
+                        else refreshInboxBadge();
+                      }
+                    }).bvInboxRestore(removed.id);
+                  });
+                } else if (typeof showToast === "function") {
+                  showToast("Moved to Trash");
+                }
+              }).bvInboxDelete(removed.id);
+            };
+          } else {
+            card.querySelector('[data-act="acc"]').onclick = () => typeof newAccount === "function" && newAccount();
+            card.querySelector('[data-act="txn"]').onclick = () => {
+              bvInboxOpen = false;
+              navigate("transactions", { allowAdvanced: true });
+              if (typeof newTransaction === "function") newTransaction();
+            };
+            card.querySelector('[data-act="inc"]').onclick = () => {
+              bvInboxOpen = false;
+              navigate("taxes");
+              setTimeout(() => typeof bvIncomeEdit === "function" && bvIncomeEdit(), 150);
+            };
+            card.querySelector('[data-act="done"]').onclick = () => {
+              google.script.run.withSuccessHandler(() => {
+                it.done = true;
+                updateInboxBadge(bvInboxItems);
+                bvRefreshMediaCounts();
+                syncTabLabelsAndThumb();
+                drawGrid();
+                showUndoToast("Screenshot marked completed", () => {
+                  google.script.run.withSuccessHandler(() => {
+                    it.done = false;
+                    updateInboxBadge(bvInboxItems);
+                    bvRefreshMediaCounts();
+                    if (bvInboxOpen) {
+                      syncTabLabelsAndThumb();
+                      drawGrid();
+                    }
+                  }).bvInboxToggleDone(it.id, false);
+                });
+              }).bvInboxToggleDone(it.id, true);
+            };
+          }
+        }
+        grid.appendChild(card);
+      });
+    };
+
+    document.querySelectorAll("#bv-inbox-tabs button").forEach((b) => {
+      b.onclick = () => {
+        bvInboxFilter = b.dataset.f;
+        syncTabLabelsAndThumb();
+        drawGrid();
+      };
+    });
+    document.getElementById("bv-inbox-search").addEventListener("input", (e) => {
+      bvInboxSearch = e.target.value;
+      drawGrid();
+    });
+    document.getElementById("bv-inbox-acc-sel").addEventListener("change", (e) => {
+      bvInboxAccountFilter = e.target.value;
+      drawGrid();
+    });
+
+    if (typeof bvSyncSegThumbs === "function") bvSyncSegThumbs();
+    bvRefreshStorageButton();
+
+    google.script.run.withSuccessHandler((items) => {
+      bvInboxItems = items || [];
+      updateInboxBadge(bvInboxItems);
+      bvRefreshMediaCounts();
+      syncTabLabelsAndThumb();
+      drawGrid();
+      bvRefreshStorageButton();
+    }).bvInboxList();
+  }
+
+  // --- Account Editor "5. Screenshots" Section ---
+  function renderAccountEditorScreenshots() {
+    const body = document.getElementById("bv-acc-shots-body");
+    if (!body) return;
+    const accId = typeof currentEditId !== "undefined" ? currentEditId : null;
+    if (!accId) {
+      body.innerHTML = `<p class="bv-acc-help" style="margin:0;">Save this account first, then attach or upload screenshots here.</p>`;
+      return;
+    }
+    body.innerHTML = `
+      <div class="bv-acc-shot-upload">
+        <span style="font-size:13px;color:var(--muted);">Upload screenshots directly to this account (sorted by original EXIF date).</span>
+        <button type="button" class="btn btn-primary" id="bv-acc-shot-add-btn">+ Upload Screenshot</button>
+        <input type="file" id="bv-acc-shot-file" accept="image/*" multiple style="display:none;" />
+      </div>
+      <div id="bv-acc-shot-list"></div>
+    `;
+    const fileInput = document.getElementById("bv-acc-shot-file");
+    document.getElementById("bv-acc-shot-add-btn").onclick = () => fileInput.click();
+    fileInput.onchange = () => {
+      Array.from(fileInput.files || []).forEach((f) => saveInboxFile(f, { accountIds: [accId], onDone: () => renderAccountEditorScreenshots() }));
+      fileInput.value = "";
+    };
+    google.script.run.withSuccessHandler((items) => {
+      bvInboxItems = items || [];
+      updateInboxBadge(bvInboxItems);
+      const list = document.getElementById("bv-acc-shot-list");
+      if (!list) return;
+      const mine = bvInboxItems.filter((it) => Array.isArray(it.accountIds) && it.accountIds.includes(accId));
+      const summary = document.getElementById("bv-acc-shots-summary");
+      if (summary) summary.textContent = mine.length ? `${mine.length} screenshot${mine.length === 1 ? "" : "s"} attached` : "No screenshots attached yet";
+      if (!mine.length) {
+        list.innerHTML = `<p style="color:var(--muted);font-size:13px;margin:6px 0;">No screenshots assigned to this account yet. Assign them from Inbox / Media or upload above.</p>`;
+        return;
+      }
+      const grid = document.createElement("div");
+      grid.className = "bv-acc-shot-grid";
+      mine.forEach((it) => {
+        const isRO = !!it.readOnlyArchive;
+        const card = document.createElement("div");
+        card.className = "bv-media-card" + (isRO ? " is-readonly" : "");
+        card.innerHTML = `
+          <div class="bv-inbox-thumb-wrap"><img ${it.thumbKey ? `data-bv-thumb="${esc(it.thumbKey)}" ` : ""}src="${it.dataUrl}" alt="Account screenshot" /></div>
+          <div class="bv-media-card-body">
+            <div class="bv-shot-date-slot"></div>
+            <textarea class="bv-inbox-note" rows="2" ${isRO ? "readonly" : ""} placeholder="${isRO ? "No note" : "Note…"}">${esc(it.note || "")}</textarea>
+            <div class="bv-shot-chips-slot"></div>
+          </div>
+        `;
+        card.querySelector(".bv-inbox-thumb-wrap").onclick = () => openInboxLightbox(it);
+        if (isRO) {
+          card.querySelector(".bv-shot-date-slot").innerHTML = `<div class="bv-shot-date-row"><span class="bv-shot-ro-date">${esc(bvFormatShotDate(it.capturedAt || it.createdAt))}</span></div>`;
+          if (it.thumbName && typeof window.__bvRequestThumb === "function") {
+            window.__bvRequestThumb(it.profileId || "default", it.thumbName);
+          }
+        } else {
+          card.querySelector(".bv-shot-date-slot").appendChild(bvRenderDateRow(it, () => renderAccountEditorScreenshots()));
+          card.querySelector(".bv-shot-chips-slot").appendChild(bvRenderAccountChipPicker(it, () => renderAccountEditorScreenshots()));
+          const noteEl = card.querySelector(".bv-inbox-note");
+          noteEl.onblur = () => {
+            google.script.run.bvInboxUpdateNote(it.id, noteEl.value);
+            it.note = noteEl.value;
+          };
+        }
+        grid.appendChild(card);
+      });
+      list.innerHTML = "";
+      list.appendChild(grid);
+    }).bvInboxList();
+  }
+
+  function injectAccountScreenshotsSection() {
+    const modal = document.getElementById("acc-modal");
+    const sidebar = modal && modal.querySelector(".bv-acc-sidebar");
+    const scroll = modal && modal.querySelector("#bv-acc-scroll");
+    if (!sidebar || !scroll) return;
+    if (!sidebar.querySelector('[data-bv-acc-nav="screenshots"]')) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "bv-acc-nav-button";
+      btn.dataset.bvAccNav = "screenshots";
+      btn.innerHTML = `<span>05</span> Screenshots`;
+      btn.onclick = () => typeof window.bvAccOpenSection === "function" && window.bvAccOpenSection("screenshots");
+      const note = sidebar.querySelector(".bv-acc-sidebar-note");
+      if (note) sidebar.insertBefore(btn, note);
+      else sidebar.appendChild(btn);
+    }
+    if (!scroll.querySelector('[data-bv-acc-section="screenshots"]')) {
+      const sec = document.createElement("section");
+      sec.className = "bv-acc-section";
+      sec.dataset.bvAccSection = "screenshots";
+      sec.dataset.open = "false";
+      sec.innerHTML = `
+        <button type="button" class="bv-acc-section-head" aria-expanded="false" onclick="bvAccOpenSection('screenshots')">
+          <span><span class="bv-acc-section-name">5. Screenshots</span><span class="bv-acc-section-summary" id="bv-acc-shots-summary">Attached screenshots & media</span></span><span class="bv-acc-section-chevron">⌄</span>
+        </button>
+        <div class="bv-acc-section-body" id="bv-acc-shots-body"></div>
+      `;
+      scroll.appendChild(sec);
+    }
+  }
+
+  // Global ⌘V paste support anywhere inside Media & Inbox (or when pasting an image outside inputs)
+  document.addEventListener("paste", (e) => {
+    const tag = (e.target && e.target.tagName || "").toLowerCase();
+    if (!bvInboxOpen && (tag === "input" || tag === "textarea")) return;
+    const files = Array.from((e.clipboardData && e.clipboardData.items) || [])
+      .filter((i) => i.type && i.type.startsWith("image/"))
+      .map((i) => i.getAsFile())
+      .filter(Boolean);
+    if (files.length) {
+      e.preventDefault();
+      const targetIds = bvInboxOpen && bvInboxAccountFilter !== "all" && bvInboxAccountFilter !== "unassigned" ? [bvInboxAccountFilter] : [];
+      files.forEach((f) => saveInboxFile(f, { accountIds: targetIds }));
+    }
+  });
+
+  // Reset bvInboxOpen whenever normal navigation runs
+  document.addEventListener("click", (e) => {
+    const navItem = e.target.closest(".sidebar .nav-item");
+    if (navItem) {
+      if (navItem.id !== "bv-nav-inbox") bvInboxOpen = false;
+    }
+  });
+
+  // ============================================================================
+  // 10. Synced Account & Portal Card Scale System (Dashboard + Accounts)
+  // ============================================================================
+  function applyCardScale(scale) {
+    const val = Math.max(0.6, Math.min(1.25, Number(scale) || 1));
+    bvCardScale = val;
+    document.documentElement.style.setProperty("--bv-card-scale", String(val));
+    const out = document.getElementById("bv-scale-output");
+    if (out) out.textContent = `${Math.round(val * 100)}%`;
+    const slider = document.getElementById("bv-scale-slider");
+    if (slider && Number(slider.value) !== Math.round(val * 100)) slider.value = String(Math.round(val * 100));
+    document.querySelectorAll(".bv-scale-preset-btn").forEach((b) => {
+      b.classList.toggle("active", Math.abs(Number(b.dataset.scale) - val) < 0.03);
+    });
+  }
+
+  function loadCardScale() {
+    if (bvCardScaleLoaded) return;
+    if (!window.google || !google.script || !google.script.run) return;
+    bvCardScaleLoaded = true;
+    google.script.run.withSuccessHandler((theme) => {
+      if (theme && theme.cardScale !== undefined) {
+        applyCardScale(theme.cardScale);
+      } else {
+        applyCardScale(1);
+      }
+    }).getThemeSettings();
+  }
+
+  function persistCardScale(scale) {
+    const val = Math.max(0.6, Math.min(1.25, Number(scale) || 1));
+    applyCardScale(val);
+    if (!window.google || !google.script || !google.script.run) return;
+    google.script.run.withSuccessHandler((theme) => {
+      const updated = Object.assign({}, theme || {}, { cardScale: val });
+      if (typeof currentTheme !== "undefined" && currentTheme) currentTheme.cardScale = val;
+      google.script.run.withSuccessHandler(() => {
+        if (typeof showToast === "function") showToast(`Card size set to ${Math.round(val * 100)}%`);
+      }).saveThemeSettings(updated);
+    }).getThemeSettings();
+  }
+
+  function injectCardScaleSettings() {
+    if (activePage() !== "settings") return;
+    const appearanceCard = document.querySelector(".bv-settings-appearance .bv-settings-card-body");
+    if (!appearanceCard || document.getElementById("bv-scale-panel")) return;
+
+    const pct = Math.round(bvCardScale * 100);
+    const panel = document.createElement("div");
+    panel.id = "bv-scale-panel";
+    panel.className = "bv-scale-panel";
+    panel.innerHTML = `
+      <div class="bv-scale-head">
+        <strong>Account & Portal Card Size</strong>
+        <span class="bv-scale-output" id="bv-scale-output">${pct}%</span>
+      </div>
+      <p style="font-size:12.5px;color:var(--muted);margin:0 0 10px;line-height:1.45;">
+        Scales account and portal offer cards identically on both <strong>Dashboard</strong> and <strong>Accounts</strong> so you can see more at once with less scrolling.
+      </p>
+      <input type="range" id="bv-scale-slider" class="bv-scale-slider" min="60" max="125" step="5" value="${pct}" />
+      <div class="bv-scale-presets">
+        <button type="button" class="bv-scale-preset-btn" data-scale="0.65">Compact (65%)</button>
+        <button type="button" class="bv-scale-preset-btn" data-scale="0.80">Balanced (80%)</button>
+        <button type="button" class="bv-scale-preset-btn" data-scale="1.00">Default (100%)</button>
+        <button type="button" class="bv-scale-preset-btn" data-scale="1.20">Large (120%)</button>
+      </div>
+    `;
+
+    const slider = panel.querySelector("#bv-scale-slider");
+    slider.addEventListener("input", () => applyCardScale(Number(slider.value) / 100));
+    slider.addEventListener("change", () => persistCardScale(Number(slider.value) / 100));
+    panel.querySelectorAll(".bv-scale-preset-btn").forEach((btn) => {
+      btn.onclick = () => persistCardScale(Number(btn.dataset.scale));
+    });
+
+    appearanceCard.appendChild(panel);
+    applyCardScale(bvCardScale);
+    injectStorageFoldersSettings();
+    injectSyncSettings();
+    injectCalendarSettings();
+    injectNotifierSettings();
+    injectProfilesSettings();
+  }
+
+  function injectStorageFoldersSettings() {
+    if (window.__bvOfflineApp || window.__bvScriptable) return;
+    if (activePage() !== "settings") return;
+    if (document.getElementById("bv-settings-storage-card")) return;
+    const shell = document.querySelector(".bv-settings-shell");
+    if (!shell) return;
+    const card = document.createElement("div");
+    card.id = "bv-settings-storage-card";
+    card.className = "bv-settings-card bv-settings-storage";
+    card.innerHTML = `
+      <div class="bv-settings-card-header">
+        <div class="bv-settings-card-icon">🗂</div>
+        <div>
+          <h3>Storage Folders</h3>
+          <p class="bv-muted">Open your local data, screenshot previews, or cloud sync folder.</p>
+        </div>
+      </div>
+      <div class="bv-settings-card-body">
+        <p id="bv-settings-storage-meta" class="bv-settings-hint" style="margin:0 0 12px;">Checking screenshot preview storage…</p>
+        <div class="bv-settings-inline" style="flex-wrap:wrap;gap:8px;">
+          <button type="button" class="btn btn-primary" id="bv-open-local-previews">Open Previews</button>
+          <button type="button" class="btn" id="bv-open-icloud-root">Open Sync Folder</button>
+          <button type="button" class="btn" id="bv-open-data-dir">Open Data Folder</button>
+          <button type="button" class="btn" id="bv-open-scriptable-thumbs">Open iPhone Mirror</button>
+          <button type="button" class="btn" id="bv-open-icloud-trash" style="display:none;">Open Trash</button>
+        </div>
+      </div>
+    `;
+    const firstCard = shell.querySelector(".bv-settings-card");
+    if (firstCard && firstCard.nextSibling) shell.insertBefore(card, firstCard.nextSibling);
+    else shell.appendChild(card);
+
+    card.querySelector("#bv-open-local-previews").onclick = () => bvOpenFolder("local_previews");
+    card.querySelector("#bv-open-icloud-root").onclick = () => bvOpenFolder("sync_root");
+    card.querySelector("#bv-open-data-dir").onclick = () => bvOpenFolder("data_dir");
+    card.querySelector("#bv-open-scriptable-thumbs").onclick = () => bvOpenFolder("scriptable_thumbs");
+    card.querySelector("#bv-open-icloud-trash").onclick = () => bvOpenFolder("icloud_trash");
+    bvRefreshStorageButton();
+  }
+
+  function injectSyncSettings() {
+    if (window.__bvOfflineApp || window.__bvScriptable) return;
+    if (activePage() !== "settings") return;
+    if (document.getElementById("bv-sync-card")) return;
+    const shell = document.querySelector(".bv-settings-shell");
+    if (!shell) return;
+    const card = document.createElement("div");
+    card.id = "bv-sync-card";
+    card.className = "bv-settings-card";
+    card.innerHTML = `
+      <div class="bv-settings-card-header">
+        <div class="bv-settings-card-icon">☁️</div>
+        <div>
+          <h3>Cloud Sync Folder</h3>
+          <p class="bv-muted">Automatically syncs all profiles and your active selection using per-record Last-Write-Wins merging — zero API keys or logins required.</p>
+        </div>
+      </div>
+      <div class="bv-settings-card-body">
+        <div class="bv-settings-url-row" style="margin-bottom:10px;">
+          <input id="bv-sync-folder-input" type="text" placeholder="Auto-detect iCloud Drive, or pick Dropbox / OneDrive / Google Drive / Syncthing…" />
+          <button type="button" class="btn" id="bv-sync-browse-btn">Browse…</button>
+          <button type="button" class="btn btn-primary" id="bv-sync-save-btn">Save</button>
+        </div>
+        <div class="bv-settings-inline" style="flex-wrap:wrap;gap:8px;margin-top:0;">
+          <button type="button" class="btn" id="bv-sync-icloud-btn" style="display:none;">Use iCloud Drive</button>
+          <button type="button" class="btn" id="bv-sync-local-btn">Local-Only</button>
+          <button type="button" class="btn" id="bv-sync-now-btn">↻ Sync Now</button>
+        </div>
+        <p id="bv-sync-status" class="bv-settings-hint" role="status">Loading sync settings…</p>
+      </div>
+    `;
+    const anchor = document.getElementById("bv-settings-storage-card") || shell.firstChild;
+    if (anchor && anchor.nextSibling) shell.insertBefore(card, anchor.nextSibling);
+    else shell.appendChild(card);
+
+    const input = card.querySelector("#bv-sync-folder-input");
+    const status = card.querySelector("#bv-sync-status");
+    const icloudBtn = card.querySelector("#bv-sync-icloud-btn");
+
+    const refresh = () => {
+      google.script.run.withSuccessHandler((s) => {
+        if (!s) return;
+        input.value = s.activeFolder || "";
+        if (s.icloudDetected) {
+          icloudBtn.style.display = "";
+          icloudBtn.title = s.icloudDetected;
+        } else {
+          icloudBtn.style.display = "none";
+        }
+        status.textContent = s.isLocalOnly
+          ? "Local-only mode — data stays on this device. Choose iCloud, Dropbox, OneDrive, Google Drive, Nextcloud, or Syncthing to sync across devices."
+          : `Syncing all profiles to: ${s.activeFolder} (${s.mode === "icloud" ? "iCloud Drive" : "custom folder"})`;
+      }).bvGetSyncSettings();
+    };
+    refresh();
+
+    card.querySelector("#bv-sync-browse-btn").onclick = () => {
+      google.script.run.withSuccessHandler((res) => {
+        if (res && res.ok && res.path) input.value = res.path;
+      }).bvPickFolder("Choose BonusVault Sync Folder");
+    };
+    card.querySelector("#bv-sync-save-btn").onclick = () => {
+      const val = input.value.trim();
+      const mode = val ? "custom" : "local";
+      status.textContent = "Saving and merging profiles…";
+      google.script.run.withSuccessHandler((res) => {
+        refresh();
+        if (typeof showToast === "function") showToast(`Sync updated (${res.edits || 0} merge(s), ${res.shots || 0} shot(s))`);
+        bvRefreshProfiles();
+      }).withFailureHandler((e) => {
+        status.textContent = "Error: " + (e.message || e);
+      }).bvSetSyncFolder(val, mode);
+    };
+    icloudBtn.onclick = () => {
+      status.textContent = "Connecting to iCloud Drive…";
+      google.script.run.withSuccessHandler(() => {
+        refresh();
+        if (typeof showToast === "function") showToast("Switched sync to iCloud Drive");
+        bvRefreshProfiles();
+      }).bvSetSyncFolder("", "icloud");
+    };
+    card.querySelector("#bv-sync-local-btn").onclick = () => {
+      google.script.run.withSuccessHandler(() => {
+        refresh();
+        if (typeof showToast === "function") showToast("Switched to local-only mode");
+      }).bvSetSyncFolder("", "local");
+    };
+    card.querySelector("#bv-sync-now-btn").onclick = () => {
+      status.textContent = "Syncing…";
+      google.script.run.withSuccessHandler((res) => {
+        status.textContent = (res && res.message) || "Synced.";
+        if (typeof showToast === "function") showToast((res && res.message) || "Synced");
+        bvRefreshProfiles();
+      }).bvSyncAllNow();
+    };
+  }
+
+  function injectNotifierSettings() {
+    if (window.__bvOfflineApp || window.__bvScriptable) return;
+    if (activePage() !== "settings") return;
+    if (document.getElementById("bv-notifier-card")) return;
+    const calCard = document.getElementById("bv-calendar-card");
+    const shell = document.querySelector(".bv-settings-shell");
+    if (!shell) return;
+    const card = document.createElement("div");
+    card.id = "bv-notifier-card";
+    card.className = "bv-settings-card";
+    card.innerHTML = `
+      <div class="bv-settings-card-header">
+        <div class="bv-settings-card-icon">🔔</div>
+        <div>
+          <h3>Reminders & System Tray</h3>
+          <p class="bv-muted">Native deadline alerts across macOS, Windows, and Linux — plus optional ntfy.sh phone push.</p>
+        </div>
+      </div>
+      <div class="bv-settings-card-body">
+        <div style="display:flex;flex-direction:column;gap:10px;">
+          <label style="display:flex;align-items:center;gap:8px;font-size:13.5px;cursor:pointer;">
+            <input type="checkbox" id="bv-notif-tray" /> Keep running in system tray when closing the window
+          </label>
+          <label style="display:flex;align-items:center;gap:8px;font-size:13.5px;cursor:pointer;">
+            <input type="checkbox" id="bv-notif-enabled" /> Send native OS notifications for upcoming & overdue deadlines
+          </label>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+            <label style="font-size:13px;color:var(--muted);">Notify days ahead:
+              <input type="number" id="bv-notif-days" min="0" max="60" style="width:70px;margin-left:6px;padding:6px 8px;border-radius:8px;" />
+            </label>
+            <label style="font-size:13px;color:var(--muted);flex:1;min-width:220px;">Optional ntfy.sh topic:
+              <input type="text" id="bv-notif-ntfy" placeholder="e.g. my-secret-bonusvault-topic" style="margin-top:4px;width:100%;" />
+            </label>
+          </div>
+          <div class="bv-settings-inline" style="margin-top:4px;gap:8px;">
+            <button type="button" class="btn btn-primary" id="bv-notif-save">Save Preferences</button>
+            <button type="button" class="btn" id="bv-notif-test">Send Test Notification</button>
+          </div>
+          <p id="bv-notif-status" class="bv-settings-hint" style="margin:0;"></p>
+        </div>
+      </div>
+    `;
+    if (calCard) calCard.insertAdjacentElement("afterend", card);
+    else shell.appendChild(card);
+
+    const trayEl = card.querySelector("#bv-notif-tray");
+    const enEl = card.querySelector("#bv-notif-enabled");
+    const daysEl = card.querySelector("#bv-notif-days");
+    const ntfyEl = card.querySelector("#bv-notif-ntfy");
+    const status = card.querySelector("#bv-notif-status");
+
+    google.script.run.withSuccessHandler((s) => {
+      if (!s) return;
+      trayEl.checked = !!s.trayEnabled;
+      enEl.checked = !!s.notificationsEnabled;
+      daysEl.value = String(s.notifyDaysAhead ?? 3);
+      ntfyEl.value = s.ntfyTopic || "";
+    }).bvGetNotifierSettings();
+
+    card.querySelector("#bv-notif-save").onclick = () => {
+      google.script.run.withSuccessHandler(() => {
+        status.textContent = "Notification preferences saved.";
+        if (typeof showToast === "function") showToast("Saved reminder settings");
+      }).bvSaveNotifierSettings({
+        trayEnabled: trayEl.checked,
+        notificationsEnabled: enEl.checked,
+        notifyDaysAhead: Number(daysEl.value) || 3,
+        ntfyTopic: ntfyEl.value.trim(),
+      });
+    };
+    card.querySelector("#bv-notif-test").onclick = () => {
+      google.script.run.withSuccessHandler((res) => {
+        status.textContent = (res && res.message) || "Test notification sent.";
+      }).bvTestNotification();
+    };
+  }
+
+  let bvProfilesCache = null;
+
+  function bvHasActiveEdit() {
+    const el = document.activeElement;
+    const typing = el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) && el.type !== "button" && el.id !== "bv-profile-select";
+    const modalOpen = !!document.querySelector('.modal[style*="flex"], #bv-iv-modal, #bv-note-modal');
+    return !!(typing || modalOpen);
+  }
+
+  function bvHardReload() {
+    if (window.__bvOfflineApp && typeof window.__bvReloadActiveProfile === "function") {
+      window.__bvReloadActiveProfile();
+      return;
+    }
+    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.bvReload) {
+      window.webkit.messageHandlers.bvReload.postMessage("reload");
+    } else {
+      location.reload();
+    }
+  }
+
+  function bvSwitchProfileSafe(pid, name) {
+    if (!pid) return;
+    if (bvHasActiveEdit()) {
+      if (!confirm("You have an open form or active edit. Switch to \"" + (name || pid) + "\" anyway?")) return;
+    }
+    google.script.run.withSuccessHandler(() => {
+      if (typeof showToast === "function") showToast("Switched to profile: " + (name || pid));
+      setTimeout(bvHardReload, 100);
+    }).withFailureHandler((err) => {
+      if (typeof showToast === "function") showToast("Could not switch profile: " + (err.message || err));
+    }).bvProfileSwitch(pid);
+  }
+
+  function bvRenderProfileSidebar(meta) {
+    if (!meta || !Array.isArray(meta.profiles)) return;
+    bvProfilesCache = meta;
+    const sidebar = document.querySelector(".sidebar");
+    if (!sidebar) return;
+    let wrap = document.getElementById("bv-profile-sidebar");
+    if (!wrap) {
+      wrap = document.createElement("div");
+      wrap.id = "bv-profile-sidebar";
+      const logo = sidebar.querySelector(".logo");
+      if (logo && logo.nextSibling) {
+        sidebar.insertBefore(wrap, logo.nextSibling);
+      } else {
+        sidebar.appendChild(wrap);
+      }
+    }
+    const opts = meta.profiles.map((p) => {
+      const sel = p.id === meta.activeProfile ? "selected" : "";
+      return `<option value="${esc(p.id)}" ${sel}>${esc(p.name)}</option>`;
+    }).join("");
+    const active = meta.profiles.find((p) => p.id === meta.activeProfile) || meta.profiles[0];
+    const sig = meta.activeProfile + "|" + meta.profiles.map((p) => p.id + ":" + p.name).join(",");
+    if (wrap.dataset.sig === sig) return;
+    wrap.dataset.sig = sig;
+    wrap.innerHTML = `
+      <div style="font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted,#888);margin:0 6px 6px;">Profile</div>
+      <div style="display:flex;gap:6px;align-items:center;">
+        <select id="bv-profile-select" aria-label="Switch BonusVault profile" style="flex:1;margin:0;padding:8px 10px;border-radius:10px;font-size:13px;background:var(--bv-field,var(--surface,#1a1a1a));color:var(--text,#f0f0f0);border:1px solid var(--bv-border,#333);">
+          ${opts}
+        </select>
+        <button type="button" id="bv-profile-quick-add" title="Add new profile" style="padding:8px 10px;border-radius:10px;font-size:14px;font-weight:700;cursor:pointer;background:var(--bv-raised,var(--surface,#1f1f1f));color:var(--accent,#00ff9d);border:1px solid var(--bv-border,#333);line-height:1;">+</button>
+      </div>
+      <div style="font-size:11px;color:var(--muted,#888);margin:6px 6px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="Calendar name">📅 ${esc(active ? (active.calendarName || "BonusVault") : "BonusVault")}</div>
+    `;
+    wrap.querySelector("#bv-profile-select").onchange = (e) => {
+      const pid = e.target.value;
+      const p = meta.profiles.find((x) => x.id === pid);
+      if (pid === meta.activeProfile) return;
+      bvSwitchProfileSafe(pid, p ? p.name : pid);
+    };
+    wrap.querySelector("#bv-profile-quick-add").onclick = () => {
+      const name = prompt("New profile name (e.g. Partner, Business):");
+      if (!name || !name.trim()) return;
+      google.script.run.withSuccessHandler((res) => {
+        if (res && res.profile) {
+          bvRenderProfileSidebar(res);
+          if (confirm("Profile \"" + res.profile.name + "\" created!\nSwitch to it now?")) {
+            bvSwitchProfileSafe(res.profile.id, res.profile.name);
+          }
+        }
+      }).withFailureHandler((err) => {
+        if (typeof showToast === "function") showToast("Create failed: " + (err.message || err));
+      }).bvProfileCreate(name.trim());
+    };
+  }
+
+  function bvRefreshProfiles() {
+    if (typeof google === "undefined" || !google.script || !google.script.run) return;
+    google.script.run.withSuccessHandler((meta) => {
+      if (meta) {
+        bvRenderProfileSidebar(meta);
+        const calHint = document.getElementById("bv-cal-name-hint");
+        if (calHint) {
+          const active = meta.profiles.find((p) => p.id === meta.activeProfile) || meta.profiles[0];
+          calHint.textContent = (active && active.calendarName) || "BonusVault";
+        }
+        const profCard = document.getElementById("bv-profiles-card");
+        if (profCard) bvFillProfilesCard(profCard, meta);
+      }
+    }).bvProfilesList();
+  }
+
+  function bvFillProfilesCard(card, meta) {
+    const list = card.querySelector("#bv-profiles-list");
+    if (!list || !meta || !Array.isArray(meta.profiles)) return;
+    list.innerHTML = meta.profiles.map((p) => {
+      const isActive = p.id === meta.activeProfile;
+      return `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:12px;background:var(--bv-raised,var(--surface,#1a1a1a));border:1px solid ${isActive ? "var(--accent,#00ff9d)" : "var(--bv-border,#333)"};margin-bottom:8px;flex-wrap:wrap;">
+          <div>
+            <div style="font-weight:700;font-size:14px;color:var(--text,#f0f0f0);">
+              ${esc(p.name)}
+              ${isActive ? '<span style="margin-left:8px;font-size:11px;padding:2px 8px;border-radius:999px;background:var(--accent,#00ff9d);color:#000;font-weight:700;">Active</span>' : ""}
+            </div>
+            <div style="font-size:12px;color:var(--muted,#888);margin-top:2px;">Calendar: <strong>${esc(p.calendarName || "BonusVault")}</strong></div>
+          </div>
+          <div style="display:flex;gap:6px;">
+            ${isActive ? "" : `<button type="button" class="btn btn-primary" data-bv-pswitch="${esc(p.id)}" data-bv-pname="${esc(p.name)}" style="padding:6px 12px;font-size:12px;">Switch</button>`}
+            <button type="button" class="btn" data-bv-prename="${esc(p.id)}" data-bv-pname="${esc(p.name)}" style="padding:6px 10px;font-size:12px;">Rename</button>
+            ${p.id === "default" ? "" : `<button type="button" class="btn" data-bv-pdel="${esc(p.id)}" data-bv-pname="${esc(p.name)}" style="padding:6px 10px;font-size:12px;color:#ff6b6b;">Delete</button>`}
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    list.querySelectorAll("[data-bv-pswitch]").forEach((btn) => {
+      btn.onclick = () => bvSwitchProfileSafe(btn.dataset.bvPswitch, btn.dataset.bvPname);
+    });
+    list.querySelectorAll("[data-bv-prename]").forEach((btn) => {
+      btn.onclick = () => {
+        const next = prompt("Rename profile \"" + btn.dataset.bvPname + "\" to:", btn.dataset.bvPname);
+        if (!next || !next.trim() || next.trim() === btn.dataset.bvPname) return;
+        google.script.run.withSuccessHandler((res) => {
+          bvRenderProfileSidebar(res);
+          bvFillProfilesCard(card, res);
+          if (typeof showToast === "function") showToast("Renamed to " + next.trim());
+        }).bvProfileRename(btn.dataset.bvPrename, next.trim());
+      };
+    });
+    list.querySelectorAll("[data-bv-pdel]").forEach((btn) => {
+      btn.onclick = () => {
+        if (!confirm("Remove profile \"" + btn.dataset.bvPname + "\" from the profile list?\n(Its files stay safe on disk.)")) return;
+        google.script.run.withSuccessHandler((res) => {
+          bvRenderProfileSidebar(res);
+          bvFillProfilesCard(card, res);
+          if (res.activeProfile !== meta.activeProfile) bvHardReload();
+        }).bvProfileDelete(btn.dataset.bvPdel);
+      };
+    });
+  }
+
+  function injectProfilesSettings() {
+    if (activePage() !== "settings") return;
+    const anchor = document.getElementById("bv-calendar-card") || document.querySelector(".bv-settings-connection");
+    if (!anchor || document.getElementById("bv-profiles-card")) return;
+
+    const card = document.createElement("div");
+    card.id = "bv-profiles-card";
+    card.className = "bv-settings-card";
+    card.innerHTML = `
+      <div class="bv-settings-card-header">
+        <div class="bv-settings-card-icon">👥</div>
+        <div>
+          <h3>Profiles</h3>
+          <p class="bv-muted">Keep separate accounts, transactions, screenshots, and calendars. All profiles sync automatically with your cloud folder.</p>
+        </div>
+      </div>
+      <div class="bv-settings-card-body">
+        <div id="bv-profiles-list" style="margin-bottom:10px;">Loading profiles…</div>
+        <div class="bv-settings-inline" style="margin-top:0;">
+          <button type="button" class="btn btn-primary" id="bv-profile-add-btn">+ New Profile</button>
+        </div>
+      </div>
+    `;
+    card.querySelector("#bv-profile-add-btn").onclick = () => {
+      const name = prompt("New profile name (e.g. Partner, Business):");
+      if (!name || !name.trim()) return;
+      google.script.run.withSuccessHandler((res) => {
+        bvRenderProfileSidebar(res);
+        bvFillProfilesCard(card, res);
+        if (typeof showToast === "function") showToast("Created profile: " + res.profile.name);
+        if (confirm("Profile \"" + res.profile.name + "\" created!\nSwitch to it now?")) {
+          bvSwitchProfileSafe(res.profile.id, res.profile.name);
+        }
+      }).withFailureHandler((err) => {
+        if (typeof showToast === "function") showToast("Create failed: " + (err.message || err));
+      }).bvProfileCreate(name.trim());
+    };
+    anchor.insertAdjacentElement("beforebegin", card);
+    if (bvProfilesCache) bvFillProfilesCard(card, bvProfilesCache);
+    bvRefreshProfiles();
+  }
+
+  function injectCalendarSettings() {
+    if (activePage() !== "settings") return;
+    const connCard = document.querySelector(".bv-settings-connection");
+    if (!connCard || document.getElementById("bv-calendar-card")) return;
+
+    const card = document.createElement("div");
+    card.id = "bv-calendar-card";
+    card.className = "bv-settings-card";
+    card.innerHTML = `
+      <div class="bv-settings-card-header">
+        <div class="bv-settings-card-icon">📅</div>
+        <div>
+          <h3>Calendar & Google Calendar Alerts</h3>
+          <p class="bv-muted">Works on macOS, Windows, and Linux — Apple Calendar, Google Calendar, Outlook, Thunderbird, or any .ics calendar app.</p>
+        </div>
+      </div>
+      <div class="bv-settings-card-body">
+        <div class="bv-settings-inline" style="margin-top:0;flex-wrap:wrap;gap:8px;">
+          <button type="button" class="btn btn-primary" id="bv-cal-sync-btn" style="display:none;">Sync to Apple Calendar</button>
+          <button type="button" class="btn btn-primary" id="bv-cal-open-btn">Open .ics in Calendar App</button>
+          <button type="button" class="btn" id="bv-cal-gcal-import-btn">Import into Google Calendar</button>
+          <button type="button" class="btn" id="bv-cal-ics-btn">Export .ics File</button>
+        </div>
+        <p id="bv-cal-status" class="bv-settings-hint" role="status">
+          Calendar name: <strong id="bv-cal-name-hint">BonusVault</strong> — includes 1-day-before and 9:00 AM reminders on every deadline.
+        </p>
+        <div id="bv-cal-gcal-events" style="margin-top:12px;"></div>
+        <div id="bv-cal-macos-help" style="display:none;margin-top:12px;padding:12px 14px;border-radius:12px;background:var(--bv-raised,var(--surface,#1a1a1a));border:1px solid var(--bv-border,#333);font-size:12.5px;line-height:1.55;color:var(--muted,#aaa);">
+          <div style="font-weight:700;color:var(--text,#f0f0f0);margin-bottom:6px;">One-time macOS iCloud Calendar setup</div>
+          <ol style="margin:0;padding-left:18px;">
+            <li>Open <strong>Calendar.app</strong> and choose <strong>File → New Calendar → iCloud</strong>.</li>
+            <li>Name it the <strong>exact</strong> calendar name shown above (for example, <code>BonusVault - Personal</code> or <code>BonusVault - Partner</code>).</li>
+            <li>Click <strong>Sync to Apple Calendar</strong> to update it and sync deadlines to iPhone, iPad, and Watch.</li>
+          </ol>
+        </div>
+      </div>
+    `;
+
+    const status = card.querySelector("#bv-cal-status");
+    const appleBtn = card.querySelector("#bv-cal-sync-btn");
+    const openBtn = card.querySelector("#bv-cal-open-btn");
+    const macHelp = card.querySelector("#bv-cal-macos-help");
+    const evWrap = card.querySelector("#bv-cal-gcal-events");
+
+    if (google.script.run.bvGetCalendarInfo) {
+      google.script.run.withSuccessHandler((info) => {
+        if (!info) return;
+        const hint = card.querySelector("#bv-cal-name-hint");
+        if (hint && info.calendarName) hint.textContent = info.calendarName;
+        if (info.appleCalendarSupported) {
+          appleBtn.style.display = "";
+          openBtn.classList.remove("btn-primary");
+          macHelp.style.display = "";
+        }
+        const evs = Array.isArray(info.events) ? info.events : [];
+        if (evs.length) {
+          evWrap.innerHTML = `
+            <details style="padding:10px 12px;border-radius:12px;background:var(--bv-raised,var(--surface,#1a1a1a));border:1px solid var(--bv-border,#333);">
+              <summary style="cursor:pointer;font-weight:600;font-size:13px;color:var(--text,#f0f0f0);">Quick-add individual deadlines to Google Calendar (${evs.length})</summary>
+              <div style="margin-top:10px;display:flex;flex-direction:column;gap:6px;max-height:240px;overflow-y:auto;">
+                ${evs.slice(0, 40).map((ev) => `
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border-radius:8px;background:var(--surface,#121212);font-size:12.5px;">
+                    <div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                      <strong style="color:var(--accent,#00ff9d);margin-right:6px;">${esc(ev.date)}</strong>${esc(ev.title.replace(/^BonusVault\s*/i, ""))}
+                    </div>
+                    <button type="button" class="btn bv-gcal-link-btn" data-url="${esc(ev.googleUrl)}" style="padding:4px 10px;font-size:11.5px;white-space:nowrap;">+ Google Cal</button>
+                  </div>
+                `).join("")}
+              </div>
+            </details>
+          `;
+          evWrap.querySelectorAll(".bv-gcal-link-btn").forEach((b) => {
+            b.onclick = () => google.script.run.bvOpenUrl(b.dataset.url);
+          });
+        }
+      }).bvGetCalendarInfo();
+    }
+
+    appleBtn.onclick = () => {
+      appleBtn.disabled = true;
+      status.textContent = "Syncing deadlines to Apple Calendar…";
+      google.script.run.withSuccessHandler((res) => {
+        appleBtn.disabled = false;
+        status.textContent = res.message || "Synced to Apple Calendar.";
+        if (typeof showToast === "function") showToast(res.message || "Calendar synced");
+      }).withFailureHandler((err) => {
+        appleBtn.disabled = false;
+        status.textContent = "Sync failed: " + (err.message || err);
+        if (typeof showToast === "function") showToast("Calendar sync failed");
+      }).bvSyncAppleCalendar();
+    };
+
+    openBtn.onclick = () => {
+      google.script.run.withSuccessHandler((res) => {
+        status.textContent = (res && res.message) || "Opened BonusVault.ics.";
+      }).withFailureHandler((err) => {
+        status.textContent = "Could not open .ics: " + (err.message || err);
+      }).bvOpenIcsInCalendarApp();
+    };
+
+    card.querySelector("#bv-cal-gcal-import-btn").onclick = () => {
+      google.script.run.withSuccessHandler((res) => {
+        status.textContent = (res && res.message) || "Opened Google Calendar Import.";
+        if (typeof showToast === "function") showToast("Google Calendar Import opened");
+      }).withFailureHandler((err) => {
+        status.textContent = "Error: " + (err.message || err);
+      }).bvOpenGoogleCalendarImport();
+    };
+
+    card.querySelector("#bv-cal-ics-btn").onclick = () => {
+      google.script.run.withSuccessHandler((res) => {
+        status.textContent = res.message || "Exported BonusVault.ics.";
+        if (typeof showToast === "function") showToast("Exported BonusVault.ics");
+      }).withFailureHandler((err) => {
+        status.textContent = "Export failed: " + (err.message || err);
+      }).bvExportCalendarICS();
+    };
+
+    connCard.insertAdjacentElement("afterend", card);
+  }
+
+  // ============================================================================
+  // 11. Plain-English Direct Deposit Requirement Builder (Multiple DDs + Window)
+  // ============================================================================
+  function addDaysToISO(isoDate, days) {
+    if (!isoDate) return "";
+    const parts = isoDate.split("-").map(Number);
+    if (parts.length !== 3) return "";
+    const d = new Date(parts[0], parts[1] - 1, parts[2]);
+    d.setDate(d.getDate() + Number(days));
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+
+  function enhanceDirectDepositBuilder() {
+    const ddGroup = document.getElementById("bv-acc-dd-fields");
+    const reqInput = document.getElementById("acc-ddRequired");
+    const deadlineInput = document.getElementById("acc-ddDeadline");
+    const openDateInput = document.getElementById("acc-openDate");
+    if (!ddGroup || !reqInput || !deadlineInput || document.getElementById("bv-dd-builder")) return;
+
+    // Clearer plain-English heading & labels
+    const h4 = ddGroup.querySelector("h4");
+    if (h4) h4.textContent = "Direct Deposit Requirement";
+    const reqLabel = ddGroup.querySelector('label[for="acc-ddRequired"]');
+    if (reqLabel) reqLabel.textContent = "Total Direct Deposit Required ($)";
+    const dlLabel = ddGroup.querySelector('label[for="acc-ddDeadline"]');
+    if (dlLabel) dlLabel.textContent = "Must Complete By (Deadline)";
+
+    const builder = document.createElement("div");
+    builder.id = "bv-dd-builder";
+    builder.className = "bv-dd-builder";
+    builder.innerHTML = `
+      <div class="bv-dd-row">
+        <div>
+          <label for="bv-dd-count">How many direct deposits?</label>
+          <select id="bv-dd-count" style="width:100%;margin:0;">
+            <option value="1">1 direct deposit</option>
+            <option value="2">2 direct deposits</option>
+            <option value="3">3 direct deposits</option>
+            <option value="4">4 direct deposits</option>
+            <option value="5">5 direct deposits</option>
+            <option value="6">6 direct deposits</option>
+          </select>
+        </div>
+        <div>
+          <label for="bv-dd-mode">Amount type</label>
+          <select id="bv-dd-mode" style="width:100%;margin:0;">
+            <option value="total">Total combined ($)</option>
+            <option value="each">Each deposit ($)</option>
+          </select>
+        </div>
+      </div>
+      <div id="bv-dd-each-wrap" style="display:none;margin-bottom:12px;">
+        <label for="bv-dd-each" style="display:block;font-size:11.5px;font-weight:600;color:var(--muted);margin:0 0 6px;">Minimum per deposit ($)</label>
+        <input id="bv-dd-each" type="number" min="0" step="0.01" placeholder="e.g., 500" style="width:100%;margin:0;" />
+      </div>
+      <div>
+        <span style="display:block;font-size:11.5px;font-weight:600;color:var(--muted);">Quick deadline from account open date:</span>
+        <div class="bv-dd-chips">
+          <button type="button" class="bv-dd-chip" data-days="30">+30 days</button>
+          <button type="button" class="bv-dd-chip" data-days="60">+60 days</button>
+          <button type="button" class="bv-dd-chip" data-days="90">+90 days</button>
+          <button type="button" class="bv-dd-chip" data-days="120">+120 days</button>
+          <button type="button" class="bv-dd-chip" data-days="180">+180 days</button>
+        </div>
+      </div>
+      <div class="bv-dd-summary" id="bv-dd-summary">Enter a deposit amount and deadline to preview your requirement.</div>
+    `;
+
+    // Insert cleanly right before the helper note inside #bv-acc-dd-fields
+    const help = ddGroup.querySelector(".bv-acc-help");
+    if (help) ddGroup.insertBefore(builder, help);
+    else ddGroup.appendChild(builder);
+
+    const countEl = builder.querySelector("#bv-dd-count");
+    const modeEl = builder.querySelector("#bv-dd-mode");
+    const eachWrap = builder.querySelector("#bv-dd-each-wrap");
+    const eachEl = builder.querySelector("#bv-dd-each");
+    const summaryEl = builder.querySelector("#bv-dd-summary");
+
+    function updateDDSummary() {
+      const count = Math.max(1, parseInt(countEl.value, 10) || 1);
+      const mode = modeEl.value;
+      eachWrap.style.display = mode === "each" ? "" : "none";
+
+      let total = parseFloat(reqInput.value) || 0;
+      const each = parseFloat(eachEl.value) || 0;
+
+      if (mode === "each") {
+        total = each * count;
+        reqInput.value = total > 0 ? String(total) : "";
+      }
+
+      const deadline = deadlineInput.value;
+      if (total <= 0) {
+        summaryEl.innerHTML = "Enter a deposit amount to preview your requirement.";
+        return;
+      }
+
+      const amtText = mode === "each" && count > 1
+        ? `<strong>${count} direct deposits</strong> of <strong>$${each.toLocaleString()} each</strong> ($${total.toLocaleString()} total)`
+        : count > 1
+          ? `<strong>$${total.toLocaleString()} total</strong> across <strong>${count} direct deposits</strong>`
+          : `<strong>1 direct deposit</strong> of <strong>$${total.toLocaleString()}</strong>`;
+
+      const dateText = deadline ? ` by <strong>${esc(deadline)}</strong>` : " (no deadline set yet)";
+      summaryEl.innerHTML = `Requirement: ${amtText}${dateText}.`;
+    }
+
+    countEl.addEventListener("change", updateDDSummary);
+    modeEl.addEventListener("change", () => {
+      if (modeEl.value === "each" && !(parseFloat(eachEl.value) > 0)) {
+        const curTotal = parseFloat(reqInput.value) || 0;
+        const count = Math.max(1, parseInt(countEl.value, 10) || 1);
+        if (curTotal > 0) eachEl.value = String(Math.round((curTotal / count) * 100) / 100);
+      }
+      updateDDSummary();
+    });
+    eachEl.addEventListener("input", updateDDSummary);
+    reqInput.addEventListener("input", () => {
+      if (modeEl.value === "total") updateDDSummary();
+    });
+    deadlineInput.addEventListener("change", updateDDSummary);
+    deadlineInput.addEventListener("input", updateDDSummary);
+
+    builder.querySelectorAll(".bv-dd-chip").forEach((chip) => {
+      chip.onclick = () => {
+        const base = (openDateInput && openDateInput.value) || todayISO();
+        const target = addDaysToISO(base, Number(chip.dataset.days));
+        if (target) {
+          deadlineInput.value = target;
+          updateDDSummary();
+        }
+      };
+    });
+
+    // Save structured multi-DD metadata inside Notes tag only when saving isn't altered
+    const saveBtn = document.getElementById("modal-save-btn");
+    if (saveBtn && !saveBtn.dataset.bvDdHooked) {
+      saveBtn.dataset.bvDdHooked = "1";
+      saveBtn.addEventListener("click", () => {
+        const count = Math.max(1, parseInt(countEl.value, 10) || 1);
+        const mode = modeEl.value;
+        const each = parseFloat(eachEl.value) || 0;
+        const notesEl = document.getElementById("acc-notes");
+        const ddOn = document.getElementById("bv-acc-has-dd")?.checked;
+        if (ddOn && count > 1 && notesEl) {
+          const line = mode === "each" && each > 0
+            ? `[DD: ${count}× $${each} each]`
+            : `[DD: ${count} deposits]`;
+          const cleaned = notesEl.value.replace(/\s*\[DD:[^\]]+\]/g, "").trim();
+          notesEl.value = cleaned ? `${cleaned}\n${line}` : line;
+        }
+      }, true);
+    }
+
+    // Re-sync summary whenever the editor opens
+    const modal = document.getElementById("acc-modal");
+    if (modal && !modal.dataset.bvDdObs) {
+      modal.dataset.bvDdObs = "1";
+      new MutationObserver(() => {
+        if (modal.style.display === "flex") {
+          const notesEl = document.getElementById("acc-notes");
+          const txt = (notesEl && notesEl.value) || "";
+          const mEach = txt.match(/\[DD:\s*(\d+)\s*[×x]\s*\$?([\d.]+)\s*each\]/i);
+          const mCnt = txt.match(/\[DD:\s*(\d+)\s*deposits?\]/i);
+          if (mEach) {
+            countEl.value = mEach[1];
+            modeEl.value = "each";
+            eachEl.value = mEach[2];
+          } else if (mCnt) {
+            countEl.value = mCnt[1];
+            modeEl.value = "total";
+          } else {
+            countEl.value = "1";
+            modeEl.value = "total";
+            eachEl.value = "";
+          }
+          setTimeout(updateDDSummary, 20);
+        }
+      }).observe(modal, { attributes: true, attributeFilter: ["style"] });
+    }
+
+    updateDDSummary();
+  }
+
+  let bvObserver = null;
+  let bvIsRunning = false;
+  let bvLastPage = null;
+
+  function bvCleanupStalePageArtifacts(page) {
+    const content = document.getElementById("content");
+    if (!content) return;
+    if (page !== "taxes") {
+      const ts = document.getElementById("bv-tax-summary-grid");
+      if (ts) ts.remove();
+    }
+    if (!COMPACT_COLS[page]) {
+      content.querySelectorAll(".bv-full-list").forEach((el) => el.remove());
+    }
+  }
+
+  function bvTriggerPageFade() {
+    const content = document.getElementById("content");
+    if (!content) return;
+    content.classList.remove("bv-page-entering");
+    // Force a single clean reflow so the opacity fade restarts smoothly once per navigation
+    void content.offsetWidth;
+    content.classList.add("bv-page-entering");
+    content.addEventListener("animationend", () => {
+      content.classList.remove("bv-page-entering");
+    }, { once: true });
+  }
+
+  // --- Modern Fluid Animations: sliding sidebar pill, segmented thumbs, card spotlight, stat roll-up ---
+  function bvSyncNavPill() {
+    const sidebar = document.querySelector(".sidebar");
+    if (!sidebar) return;
+    let pill = document.getElementById("bv-nav-pill");
+    if (!pill) {
+      pill = document.createElement("div");
+      pill.id = "bv-nav-pill";
+      sidebar.appendChild(pill);
+    }
+    const active = sidebar.querySelector(".nav-item.active");
+    if (!active) {
+      pill.style.opacity = "0";
+      return;
+    }
+    const y = active.offsetTop;
+    const h = active.offsetHeight;
+    pill.style.left = active.offsetLeft + "px";
+    pill.style.width = active.offsetWidth + "px";
+    pill.style.height = h + "px";
+    pill.style.transform = `translateY(${y}px)`;
+    pill.style.opacity = "1";
+  }
+
+  function bvSyncSegThumbs() {
+    document.querySelectorAll(".bv-dt-seg, .bv-inbox-tabs").forEach((grp) => {
+      const active = grp.querySelector("button.active");
+      if (!active) return;
+      let thumb = grp.querySelector(":scope > .bv-seg-thumb");
+      if (!thumb) {
+        thumb = document.createElement("div");
+        thumb.className = "bv-seg-thumb";
+        grp.insertBefore(thumb, grp.firstChild);
+        grp.classList.add("bv-has-thumb");
+      }
+      thumb.style.width = active.offsetWidth + "px";
+      thumb.style.transform = `translateX(${active.offsetLeft}px)`;
+    });
+  }
+
+  let bvSpotlightBound = false;
+  function bvBindCardSpotlight() {
+    if (bvSpotlightBound) return;
+    bvSpotlightBound = true;
+    let rafId = 0;
+    let pendingCard = null;
+    let pendingX = 0;
+    let pendingY = 0;
+    document.addEventListener("pointermove", (e) => {
+      const card = e.target && e.target.closest && e.target.closest(".account-card, .bv-full-card, .bv-tax-year-card");
+      if (!card) return;
+      pendingCard = card;
+      pendingX = e.clientX;
+      pendingY = e.clientY;
+      if (rafId) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        if (!pendingCard || !pendingCard.isConnected) return;
+        const r = pendingCard.getBoundingClientRect();
+        pendingCard.style.setProperty("--mx", `${pendingX - r.left}px`);
+        pendingCard.style.setProperty("--my", `${pendingY - r.top}px`);
+      });
+    }, { passive: true });
+  }
+
+  const bvStatTargets = new WeakMap();
+  function bvAnimateStatRoll(el) {
+    if (!el) return;
+    const raw = (el.textContent || "").trim();
+    const m = raw.match(/^\$([\d,]+(?:\.\d{1,2})?)$/);
+    if (!m) return;
+    const next = parseFloat(m[1].replace(/,/g, ""));
+    if (!Number.isFinite(next)) return;
+    const prev = bvStatTargets.get(el);
+    if (prev === next) return;
+    bvStatTargets.set(el, next);
+    if (prev === undefined || el.dataset.bvRolling === "1") return;
+    const start = performance.now();
+    const dur = 520;
+    el.dataset.bvRolling = "1";
+    const step = (now) => {
+      const t = Math.min(1, (now - start) / dur);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const cur = prev + (next - prev) * eased;
+      el.textContent = "$" + cur.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      if (t < 1) requestAnimationFrame(step);
+      else {
+        el.textContent = raw;
+        delete el.dataset.bvRolling;
+      }
+    };
+    requestAnimationFrame(step);
+  }
+
+  // --- After-close re-eligibility duration mode ---
+  function enhanceReeligibilityAfterCloseMode() {
+    const sel = document.getElementById("acc-reEligibleMode");
+    if (!sel) return;
+    if (!sel.querySelector('option[value="after_close"]')) {
+      const opt = document.createElement("option");
+      opt.value = "after_close";
+      opt.textContent = "Number of days after account closing";
+      const manualOpt = sel.querySelector('option[value="manual"]');
+      if (manualOpt) sel.insertBefore(opt, manualOpt);
+      else sel.appendChild(opt);
+    }
+
+    const daysLabel = document.querySelector('label[for="acc-reEligibleWait"]');
+    const daysWrap = document.getElementById("acc-reEligibleDaysWrap");
+    const manualWrap = document.getElementById("acc-reEligibleManualWrap");
+    const calcEl = document.getElementById("acc-reEligibleCalculated");
+    const waitEl = document.getElementById("acc-reEligibleWait");
+    const closeEl = document.getElementById("acc-actualCloseDate");
+
+    const syncUI = () => {
+      const mode = sel.value;
+      if (mode === "after_close") {
+        if (daysWrap) daysWrap.style.display = "";
+        if (manualWrap) manualWrap.style.display = "none";
+        if (daysLabel) daysLabel.textContent = "Re-eligible Wait (Days after closing)";
+        const days = parseInt((waitEl && waitEl.value) || "0", 10) || 0;
+        const closed = (closeEl && closeEl.value) || "";
+        if (calcEl) {
+          if (!days) {
+            calcEl.textContent = "Enter the number of days to wait after closing.";
+          } else if (!closed) {
+            calcEl.textContent = `Starts once closed (${days} day${days === 1 ? "" : "s"} after actual close date).`;
+          } else {
+            const target = addDaysToISO(closed, days);
+            calcEl.textContent = target ? `Re-eligible on: ${target} (${days} day${days === 1 ? "" : "s"} after close ${closed})` : "";
+          }
+        }
+      } else if (mode === "days" && daysLabel) {
+        daysLabel.textContent = "Re-eligible Wait (Days after opening)";
+      }
+    };
+
+    if (!sel.dataset.bvAfterCloseBound) {
+      sel.dataset.bvAfterCloseBound = "1";
+      sel.addEventListener("change", () => setTimeout(syncUI, 0));
+      if (waitEl) waitEl.addEventListener("input", () => setTimeout(syncUI, 0));
+      if (closeEl) closeEl.addEventListener("change", () => setTimeout(syncUI, 0));
+      if (closeEl) closeEl.addEventListener("input", () => setTimeout(syncUI, 0));
+    }
+    if (typeof window.toggleReEligibleMode === "function" && !window.toggleReEligibleMode.__bvACWrapped) {
+      const origToggle = window.toggleReEligibleMode;
+      const wrapped = function () {
+        const r = origToggle.apply(this, arguments);
+        syncUI();
+        return r;
+      };
+      wrapped.__bvACWrapped = true;
+      window.toggleReEligibleMode = wrapped;
+    }
+    if (typeof window.updateReEligibleCalculated === "function" && !window.updateReEligibleCalculated.__bvACWrapped) {
+      const origCalc = window.updateReEligibleCalculated;
+      const wrapped = function () {
+        const r = origCalc.apply(this, arguments);
+        syncUI();
+        return r;
+      };
+      wrapped.__bvACWrapped = true;
+      window.updateReEligibleCalculated = wrapped;
+    }
+    syncUI();
+  }
+
+  function runEnhancements() {
+    if (bvIsRunning) return;
+    bvIsRunning = true;
+    if (bvObserver) bvObserver.disconnect();
+    try {
+      const page = activePage();
+      const pageChanged = bvLastPage !== null && page !== bvLastPage;
+      if (pageChanged) {
+        bvCleanupStalePageArtifacts(page);
+        bvTriggerPageFade();
+      }
+      bvLastPage = page;
+      bvCleanupStalePageArtifacts(page);
+
+      loadCardScale();
+      injectSidebarSearch();
+      injectInboxNav();
+      buildCmdk();
+      injectToolbar();
+      injectCardScaleSettings();
+      enhanceDirectDepositBuilder();
+      enhanceReeligibilityAfterCloseMode();
+      if (COMPACT_COLS[page]) applyCompactTable(page);
+      enhanceLongNotes();
+      function enhanceFeeTrackerActions() {
+        if (activePage() !== "fees") return;
+        const tbody = document.getElementById("fee-body");
+        if (!tbody) return;
+        const table = tbody.closest("table");
+        if (!table) return;
+        const headRow = table.querySelector("thead tr");
+        if (headRow && !headRow.querySelector(".bv-fee-actions-th")) {
+          const th = document.createElement("th");
+          th.className = "bv-fee-actions-th";
+          th.style.textAlign = "right";
+          th.textContent = "Actions";
+          headRow.appendChild(th);
+        }
+        const live = typeof accounts !== "undefined" && Array.isArray(accounts) ? accounts : [];
+        const findFeeAcc = (tr) => {
+          const cb = tr.querySelector('input[type="checkbox"]');
+          const onch = cb ? (cb.getAttribute("onchange") || "") : "";
+          const m = onch.match(/toggleFeeSatisfaction\(\s*['"]?([^,'"\)\s]+)['"]?/);
+          if (m) {
+            const byId = live.find((a) => String(a.id) === String(m[1]));
+            if (byId) return byId;
+          }
+          const nameTxt = tr.children[0] ? tr.children[0].textContent.trim() : "";
+          return live.find((a) => String(a.accountName || a.name || "").trim() === nameTxt) || null;
+        };
+        const buildFeeMenu = (acc) => {
+          const isSat = !!(acc.feeSatisfied || acc.feeManuallySatisfied);
+          return [
+            { label: "Edit Requirement", action: () => typeof editFeeRequirement === "function" && editFeeRequirement(acc.id) },
+            { label: isSat ? "Mark Pending" : "Mark Satisfied", action: () => typeof toggleFeeSatisfaction === "function" && toggleFeeSatisfaction(acc.id, !isSat) },
+            { label: "Open Full Account", action: () => typeof editAccount === "function" && editAccount(acc.id) },
+            "---",
+            {
+              label: "Clear Requirement",
+              danger: true,
+              action: () => {
+                const prev = {
+                  feeRequirement: acc.feeRequirement,
+                  feeFrequency: acc.feeFrequency,
+                  feeRange: acc.feeRange,
+                  feeSatisfied: acc.feeSatisfied,
+                  feeManuallySatisfied: acc.feeManuallySatisfied,
+                  feeSatisfiedDate: acc.feeSatisfiedDate,
+                  feeSatisfiedPeriod: acc.feeSatisfiedPeriod,
+                };
+                const updated = Object.assign({}, acc, {
+                  feeRequirement: "",
+                  feeSatisfied: false,
+                  feeManuallySatisfied: false,
+                  feeSatisfiedDate: null,
+                  feeSatisfiedPeriod: null,
+                });
+                google.script.run.withSuccessHandler(() => {
+                  Object.assign(acc, updated);
+                  if (typeof renderPage === "function") renderPage("fees");
+                  showUndoToast("Fee requirement cleared", () => {
+                    const restored = Object.assign({}, acc, prev);
+                    google.script.run.withSuccessHandler(() => {
+                      Object.assign(acc, prev);
+                      if (typeof renderPage === "function") renderPage("fees");
+                    }).updateAccount(restored);
+                  });
+                }).updateAccount(updated);
+              },
+            },
+          ];
+        };
+
+        Array.from(tbody.querySelectorAll("tr")).forEach((tr) => {
+          if (tr.dataset.bvFeeActionsBound === "1") return;
+          const acc = findFeeAcc(tr);
+          if (!acc) return;
+          tr.dataset.bvFeeActionsBound = "1";
+          const td = document.createElement("td");
+          td.className = "bv-fee-actions-cell";
+          const more = document.createElement("button");
+          more.type = "button";
+          more.className = "bv-row-menu-btn";
+          more.setAttribute("aria-label", "Fee tracker row actions");
+          more.title = "More actions (or right-click row)";
+          more.textContent = "⋯";
+          more.onclick = (e) => {
+            e.stopPropagation();
+            const r = more.getBoundingClientRect();
+            showCtxMenu(r.right - 190, r.bottom + 6, buildFeeMenu(acc));
+          };
+          td.appendChild(more);
+          tr.appendChild(td);
+          tr.addEventListener("contextmenu", (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            showCtxMenu(e.clientX, e.clientY, buildFeeMenu(acc));
+          });
+        });
+      }
+
+      enhanceTableContextMenus();
+      enhanceFeeTrackerActions();
+      enhanceUpcomingInterventions();
+      enhanceDashboardClickGUI();
+      enhanceAccountCards();
+      enhanceAnnualTaxSummary();
+      enhanceReeligibilityCountdowns();
+      polishTaxesToolbar();
+      localizeSpreadsheetLabels();
+      bvBindCardSpotlight();
+      bvSyncNavPill();
+      bvSyncSegThumbs();
+      if (page === "taxes") {
+        bvAnimateStatRoll(document.getElementById("bv-counted"));
+        bvAnimateStatRoll(document.getElementById("bv-forecast"));
+      }
+    } finally {
+      const content = document.getElementById("content");
+      if (bvObserver && content) bvObserver.observe(content, { childList: true, subtree: true });
+      bvIsRunning = false;
+    }
+  }
+
+  // --- Allow multiple guided-editor sections to stay open simultaneously ---
+  function bvWrapMultiOpenSections() {
+    if (typeof window.bvAccOpenSection === "function" && !window.bvAccOpenSection.__bvMultiWrapped) {
+      const wrapped = function (key) {
+        const allSecs = typeof BV_ACC_SECTIONS !== "undefined" ? (BV_ACC_SECTIONS.includes("screenshots") ? BV_ACC_SECTIONS : BV_ACC_SECTIONS.concat(["screenshots"])) : ["screenshots"];
+        if (!allSecs.includes(key)) return;
+        const target = document.querySelector(`[data-bv-acc-section="${key}"]`);
+        if (!target) return;
+        const wasOpen = target.dataset.open === "true";
+        const clickedHead = window.event && window.event.target && window.event.target.closest && window.event.target.closest(".bv-acc-section-head");
+        const nextOpen = clickedHead ? !wasOpen : true;
+
+        target.dataset.open = nextOpen ? "true" : "false";
+        const head = target.querySelector(".bv-acc-section-head");
+        if (head) head.setAttribute("aria-expanded", String(nextOpen));
+
+        if (typeof bvAccActiveSection !== "undefined") bvAccActiveSection = key;
+        allSecs.forEach((k) => {
+          const nav = document.querySelector(`[data-bv-acc-nav="${k}"]`);
+          if (nav) nav.dataset.selected = k === key ? "true" : "false";
+        });
+        const index = allSecs.indexOf(key);
+        const label = document.getElementById("bv-acc-section-status");
+        if (label) label.textContent = `Section ${index + 1} of ${allSecs.length}`;
+        const next = document.getElementById("bv-acc-next");
+        if (next) next.style.display = index === allSecs.length - 1 ? "none" : "inline-block";
+        const allOpen = allSecs.every((k) => {
+          const s = document.querySelector(`[data-bv-acc-section="${k}"]`);
+          return s && s.dataset.open === "true";
+        });
+        const toggleBtn = document.getElementById("bv-acc-expand-all");
+        if (toggleBtn) toggleBtn.textContent = allOpen ? "Collapse all" : "Expand all";
+        if (key === "screenshots" && nextOpen) renderAccountEditorScreenshots();
+        if (nextOpen && !clickedHead) {
+          target.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
+      };
+      wrapped.__bvMultiWrapped = true;
+      window.bvAccOpenSection = wrapped;
+    }
+    if (typeof window.editAccount === "function" && !window.editAccount.__bvShotWrapped) {
+      const origEdit = window.editAccount;
+      const we = function () {
+        const res = origEdit.apply(this, arguments);
+        try {
+          injectAccountScreenshotsSection();
+          renderAccountEditorScreenshots();
+        } catch (_) {}
+        return res;
+      };
+      we.__bvShotWrapped = true;
+      window.editAccount = we;
+    }
+    if (typeof window.newAccount === "function" && !window.newAccount.__bvShotWrapped) {
+      const origNew = window.newAccount;
+      const wn = function () {
+        const res = origNew.apply(this, arguments);
+        try {
+          injectAccountScreenshotsSection();
+          renderAccountEditorScreenshots();
+        } catch (_) {}
+        return res;
+      };
+      wn.__bvShotWrapped = true;
+      window.newAccount = wn;
+    }
+
+    if (typeof window.bvgOpen === "function" && !window.bvgOpen.__bvMultiWrapped) {
+      const wrappedG = function (kind, key, scroll = true) {
+        const root = typeof bvgRoot === "function" ? bvgRoot(kind) : null;
+        if (!root) return;
+        const parts = Array.from(root.querySelectorAll("[data-bvg-section]"));
+        const selected = parts.find((s) => s.dataset.bvgSection === key);
+        if (!selected) return;
+        const wasOpen = selected.dataset.open === "true";
+        const clickedHead = window.event && window.event.target && window.event.target.closest && window.event.target.closest(".bv-acc-section-head");
+        const nextOpen = clickedHead ? !wasOpen : true;
+
+        selected.dataset.open = nextOpen ? "true" : "false";
+        const head = selected.querySelector(".bv-acc-section-head");
+        if (head) head.setAttribute("aria-expanded", String(nextOpen));
+        if (typeof bvgUpdate === "function") bvgUpdate(kind, key);
+        if (scroll && nextOpen && !clickedHead) {
+          const area = root.querySelector("[data-bvg-scroll]");
+          if (area) area.scrollTo({ top: Math.max(0, selected.offsetTop - area.offsetTop), behavior: "smooth" });
+        }
+      };
+      wrappedG.__bvMultiWrapped = true;
+      window.bvgOpen = wrappedG;
+    }
+  }
+
+  function bvWrapRenderPipeline() {
+    bvWrapMultiOpenSections();
+    if (typeof window.renderPage === "function" && !window.renderPage.__bvWrapped) {
+      const orig = window.renderPage;
+      const wrapped = function (page) {
+        // Always leave Media & Inbox state whenever any built-in page renders
+        bvInboxOpen = false;
+        const res = orig.apply(this, arguments);
+        // Enhance SYNCHRONOUSLY in the same JS turn before the browser paints a single frame!
+        try { runEnhancements(); } catch (_) {}
+        return res;
+      };
+      wrapped.__bvWrapped = true;
+      window.renderPage = wrapped;
+    }
+    if (typeof window.bvDrawIncome === "function" && !window.bvDrawIncome.__bvWrapped) {
+      const origDraw = window.bvDrawIncome;
+      const wrappedDraw = function () {
+        const res = origDraw.apply(this, arguments);
+        // Enhance Taxes rows SYNCHRONOUSLY before painting raw 15-column HTML
+        try { runEnhancements(); } catch (_) {}
+        return res;
+      };
+      wrappedDraw.__bvWrapped = true;
+      window.bvDrawIncome = wrappedDraw;
+    }
+  }
+
+  let timer = null;
+  function schedule() {
+    if (bvIsRunning) return;
+    if (timer) cancelAnimationFrame(timer);
+    timer = requestAnimationFrame(() => {
+      timer = null;
+      runEnhancements();
+    });
+  }
+
+  // --- Desktop ClickGUI Draggable & Collapsible Dashboard Sections ---
+  const BV_DASH_DEFAULT_ORDER = ["accounts", "bonuses", "interventions"];
+  const BV_DASH_TITLES = {
+    accounts: "Accounts & Portal Offers",
+    bonuses: "Bonus Totals",
+    interventions: "Upcoming Interventions",
+  };
+  let bvDashLayout = {
+    order: BV_DASH_DEFAULT_ORDER.slice(),
+    collapsed: { accounts: false, bonuses: false, interventions: false },
+  };
+  let bvDashLayoutLoaded = false;
+
+  function bvSaveDashLayout(patch) {
+    if (patch.order) bvDashLayout.order = patch.order.slice();
+    if (patch.collapsed) bvDashLayout.collapsed = Object.assign({}, bvDashLayout.collapsed, patch.collapsed);
+    try { localStorage.setItem("bv_dash_order_v1", JSON.stringify(bvDashLayout.order)); } catch (_) {}
+    if (typeof google !== "undefined" && google.script && google.script.run) {
+      google.script.run.bvSaveDashboardLayout(patch);
+    }
+  }
+
+  function bvLoadDashLayout() {
+    if (bvDashLayoutLoaded || window.__bvOfflineApp || window.__bvScriptable) return;
+    bvDashLayoutLoaded = true;
+    try {
+      const cached = JSON.parse(localStorage.getItem("bv_dash_order_v1") || "null");
+      if (Array.isArray(cached) && cached.length) {
+        const clean = cached.filter((k) => BV_DASH_DEFAULT_ORDER.includes(k));
+        BV_DASH_DEFAULT_ORDER.forEach((k) => { if (!clean.includes(k)) clean.push(k); });
+        bvDashLayout.order = clean;
+      }
+    } catch (_) {}
+    if (typeof google !== "undefined" && google.script && google.script.run) {
+      google.script.run.withSuccessHandler((res) => {
+        if (!res) return;
+        if (Array.isArray(res.order)) bvDashLayout.order = res.order.slice();
+        if (res.collapsed && typeof res.collapsed === "object") bvDashLayout.collapsed = Object.assign({}, bvDashLayout.collapsed, res.collapsed);
+        bvApplyDashLayoutToDom();
+      }).bvGetDashboardLayout();
+    }
+  }
+
+  function bvApplyDashLayoutToDom() {
+    const stack = document.getElementById("bv-dash-stack");
+    if (!stack) return;
+    const byKey = {};
+    stack.querySelectorAll(":scope > .bv-dash-panel").forEach((p) => { byKey[p.dataset.bvPanel] = p; });
+    bvDashLayout.order.forEach((k) => {
+      const el = byKey[k];
+      if (!el) return;
+      stack.appendChild(el);
+      const isCol = !!(bvDashLayout.collapsed && bvDashLayout.collapsed[k]);
+      el.classList.toggle("collapsed", isCol);
+      const btn = el.querySelector(".bv-dash-chevron");
+      if (btn) btn.setAttribute("aria-expanded", String(!isCol));
+    });
+  }
+
+  function bvResetDashboardLayout() {
+    if (window.__bvOfflineApp || window.__bvScriptable) return;
+    bvSaveDashLayout({
+      order: BV_DASH_DEFAULT_ORDER.slice(),
+      collapsed: { accounts: false, bonuses: false, interventions: false },
+    });
+    bvApplyDashLayoutToDom();
+    if (typeof showToast === "function") showToast("Dashboard layout reset");
+  }
+
+  function bvToggleDashPanel(panel) {
+    const key = panel.dataset.bvPanel;
+    const next = !panel.classList.contains("collapsed");
+    panel.classList.toggle("collapsed", next);
+    const btn = panel.querySelector(".bv-dash-chevron");
+    if (btn) btn.setAttribute("aria-expanded", String(!next));
+    const patch = {};
+    patch[key] = next;
+    bvSaveDashLayout({ collapsed: patch });
+  }
+
+  function bvGetScrollContainer(el) {
+    let cur = el && el.parentElement;
+    while (cur && cur !== document.body) {
+      const ov = getComputedStyle(cur).overflowY;
+      if ((ov === "auto" || ov === "scroll") && cur.scrollHeight > cur.clientHeight + 2) return cur;
+      cur = cur.parentElement;
+    }
+    return document.scrollingElement || document.documentElement;
+  }
+
+  function bvComputeDashDropSlot(stack, panel, siblings, originIdx, dragTop, dragBottom, dy) {
+    // Exact 10% edge-penetration directional snapping (zero scroll needed for tall cards!):
+    // - Dragging UP: when the card's TOP edge penetrates 10% into a sibling from below -> slot BEFORE that sibling.
+    // - Dragging DOWN: when the card's BOTTOM edge penetrates 10% into a sibling from above -> slot AFTER that sibling.
+    const stackTop = stack.getBoundingClientRect().top;
+    const movingUp = dy < -8;
+    const movingDown = dy > 8;
+    const allCount = siblings.length + 1;
+    let slotIdx = originIdx; // 0 .. siblings.length (index in full list after insert)
+
+    // Precompute sibling layout rects relative to stackTop (unaffected by scroll!)
+    const sibRects = siblings.map((sib) => {
+      const r = sib.getBoundingClientRect();
+      return { sib, top: r.top - stackTop, bottom: r.bottom - stackTop, height: r.height };
+    });
+
+    if (movingUp) {
+      // Check siblings strictly above originIdx (top -> bottom)
+      for (let i = 0; i < Math.min(originIdx, sibRects.length); i++) {
+        const sr = sibRects[i];
+        const thresh = Math.max(12, sr.height * 0.10);
+        if (dragTop <= sr.bottom - thresh) {
+          slotIdx = i;
+          break;
+        }
+      }
+    } else if (movingDown) {
+      // Check siblings strictly below originIdx (bottom -> top)
+      for (let i = sibRects.length - 1; i >= originIdx; i--) {
+        const sr = sibRects[i];
+        const thresh = Math.max(12, sr.height * 0.10);
+        if (dragBottom >= sr.top + thresh) {
+          slotIdx = Math.min(allCount - 1, i + 1);
+          break;
+        }
+      }
+    }
+
+    const targetBefore = slotIdx < sibRects.length ? sibRects[slotIdx].sib : null;
+    let lineY = 0;
+    if (targetBefore) {
+      lineY = sibRects[slotIdx].top - 9;
+    } else if (sibRects.length) {
+      lineY = sibRects[sibRects.length - 1].bottom + 6;
+    }
+    return { slotIdx, targetBefore, lineY: Math.max(0, lineY) };
+  }
+
+  function bvBindDashDrag(panel, head, stack) {
+    head.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return; // left button only; right-click collapses
+      if (e.target.closest(".bv-dash-chevron")) return;
+      const scroller = bvGetScrollContainer(stack);
+      const startClientY = e.clientY;
+      const startScrollTop = scroller ? scroller.scrollTop : 0;
+      const initialPanels = Array.from(stack.querySelectorAll(":scope > .bv-dash-panel"));
+      const originIdx = initialPanels.indexOf(panel);
+      const siblings = initialPanels.filter((s) => s !== panel);
+      const stackTop0 = stack.getBoundingClientRect().top;
+      const panelRect0 = panel.getBoundingClientRect();
+      const startPanelTopInStack = panelRect0.top - stackTop0;
+      const panelHeight = panelRect0.height;
+
+      let dragging = false;
+      let dropLine = null;
+      let lastClientY = startClientY;
+      let committedSlot = originIdx;
+      let committedTargetBefore = siblings[originIdx] || null;
+      let autoScrollRaf = null;
+      const pointerId = e.pointerId;
+
+      function updateDragPosition() {
+        const scrollDelta = (scroller ? scroller.scrollTop : 0) - startScrollTop;
+        const dy = (lastClientY - startClientY) + scrollDelta;
+        if (!dragging && Math.abs(dy) < 6) return;
+        if (!dragging) {
+          dragging = true;
+          try { head.setPointerCapture(pointerId); } catch (_) {}
+          panel.classList.add("bv-dragging");
+          dropLine = document.createElement("div");
+          dropLine.className = "bv-dash-drop-line";
+          stack.appendChild(dropLine);
+        }
+        // Keep panel locked pixel-for-pixel to cursor even while container scrolls!
+        panel.style.transform = `translateY(${dy}px)`;
+
+        const dragTop = startPanelTopInStack + dy;
+        const dragBottom = dragTop + panelHeight;
+        const res = bvComputeDashDropSlot(stack, panel, siblings, originIdx, dragTop, dragBottom, dy);
+
+        // Anti-return hysteresis: once you've pushed into another slot, don't bounce back to
+        // originIdx unless you intentionally drag back near your exact starting position.
+        if (res.slotIdx === originIdx && committedSlot !== originIdx && Math.abs(dy) >= 28) {
+          return;
+        }
+        committedSlot = res.slotIdx;
+        committedTargetBefore = res.targetBefore;
+        dropLine.style.top = res.lineY + "px";
+      }
+
+      function stepAutoScroll() {
+        if (!dragging || !scroller) { autoScrollRaf = null; return; }
+        const edge = 52;
+        const viewRect = scroller === document.scrollingElement || scroller === document.documentElement
+          ? { top: 0, bottom: window.innerHeight }
+          : scroller.getBoundingClientRect();
+        let speed = 0;
+        if (lastClientY < viewRect.top + edge) {
+          speed = -Math.ceil(((viewRect.top + edge - lastClientY) / edge) * 9);
+        } else if (lastClientY > viewRect.bottom - edge) {
+          speed = Math.ceil(((lastClientY - (viewRect.bottom - edge)) / edge) * 9);
+        }
+        if (speed !== 0) {
+          const prev = scroller.scrollTop;
+          scroller.scrollTop += speed;
+          if (scroller.scrollTop !== prev) updateDragPosition();
+        }
+        autoScrollRaf = requestAnimationFrame(stepAutoScroll);
+      }
+
+      function onMove(ev) {
+        lastClientY = ev.clientY;
+        updateDragPosition();
+        if (dragging) {
+          ev.preventDefault();
+          if (!autoScrollRaf) autoScrollRaf = requestAnimationFrame(stepAutoScroll);
+        }
+      }
+
+      function onScroll() {
+        if (dragging) updateDragPosition();
+      }
+
+      function onUp(ev) {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+        if (scroller) scroller.removeEventListener("scroll", onScroll);
+        window.removeEventListener("scroll", onScroll);
+        if (autoScrollRaf) { cancelAnimationFrame(autoScrollRaf); autoScrollRaf = null; }
+        if (!dragging) {
+          // Pure single-click (no notable movement) expands/collapses the section cleanly
+          if (ev && ev.type === "pointerup") bvToggleDashPanel(panel);
+          return;
+        }
+
+        // Record visual positions before DOM reorder for smooth FLIP settle animation
+        const panels = Array.from(stack.querySelectorAll(":scope > .bv-dash-panel"));
+        const prevTops = new Map(panels.map((p) => [p, p.getBoundingClientRect().top]));
+        panel.classList.remove("bv-dragging");
+        panel.style.transform = "";
+        if (dropLine) dropLine.remove();
+
+        if (committedSlot !== originIdx) {
+          if (committedTargetBefore) stack.insertBefore(panel, committedTargetBefore);
+          else stack.appendChild(panel);
+          const newOrder = Array.from(stack.querySelectorAll(":scope > .bv-dash-panel")).map((p) => p.dataset.bvPanel);
+          bvSaveDashLayout({ order: newOrder });
+        }
+
+        // Smooth FLIP settle
+        panels.forEach((p) => {
+          const delta = prevTops.get(p) - p.getBoundingClientRect().top;
+          if (!delta) return;
+          p.style.transition = "none";
+          p.style.transform = `translateY(${delta}px)`;
+          requestAnimationFrame(() => {
+            p.style.transition = "transform 0.26s cubic-bezier(0.16, 1, 0.3, 1)";
+            p.style.transform = "";
+          });
+        });
+      }
+
+      window.addEventListener("pointermove", onMove, { passive: false });
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+      if (scroller) scroller.addEventListener("scroll", onScroll, { passive: true });
+      window.addEventListener("scroll", onScroll, { passive: true });
+    });
+
+    head.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      bvToggleDashPanel(panel);
+    });
+  }
+
+  function enhanceDashboardClickGUI() {
+    if (window.__bvOfflineApp || window.__bvScriptable) return;
+    if (activePage() !== "dashboard") return;
+    const content = document.getElementById("content");
+    if (!content) return;
+    if (content.querySelector("#bv-dash-stack")) {
+      bvApplyDashLayoutToDom();
+      return;
+    }
+    const header = content.querySelector(":scope > .header");
+    const interCard = content.querySelector("#upcoming-interventions-card");
+    const dashGrid = content.querySelector("#dash-grid");
+    const accountsCard = dashGrid ? dashGrid.closest(".card") : null;
+    const statEl = content.querySelector(".stat");
+    const bonusesRow = statEl ? statEl.closest("div[style*='grid']") : null;
+    if (!header || !interCard || !accountsCard || !bonusesRow) return;
+
+    bvLoadDashLayout();
+
+    const stack = document.createElement("div");
+    stack.id = "bv-dash-stack";
+    stack.className = "bv-dash-stack";
+    header.insertAdjacentElement("afterend", stack);
+
+    const defs = [
+      { key: "accounts", el: accountsCard },
+      { key: "bonuses", el: bonusesRow },
+      { key: "interventions", el: interCard },
+    ];
+    defs.forEach(({ key, el }) => {
+      const panel = document.createElement("section");
+      panel.className = "bv-dash-panel";
+      panel.dataset.bvPanel = key;
+
+      const head = document.createElement("div");
+      head.className = "bv-dash-panel-head";
+      head.innerHTML = `
+        <div class="bv-dash-head-left">
+          <span class="bv-dash-grip" aria-hidden="true">⋮⋮</span>
+          <span class="bv-dash-title">${esc(BV_DASH_TITLES[key])}</span>
+        </div>
+        <button type="button" class="bv-dash-chevron" aria-label="Collapse or expand section" aria-expanded="true">▾</button>
+      `;
+      const chev = head.querySelector(".bv-dash-chevron");
+      chev.onclick = (e) => {
+        e.stopPropagation();
+        bvToggleDashPanel(panel);
+      };
+
+      const bodyWrap = document.createElement("div");
+      bodyWrap.className = "bv-dash-body-wrap";
+      const bodyInner = document.createElement("div");
+      bodyInner.className = "bv-dash-body-inner";
+      bodyInner.appendChild(el);
+      bodyWrap.appendChild(bodyInner);
+
+      panel.appendChild(head);
+      panel.appendChild(bodyWrap);
+      bvBindDashDrag(panel, head, stack);
+      stack.appendChild(panel);
+    });
+
+    bvApplyDashLayoutToDom();
+  }
+
+  // --- Sync on open + on-demand via Sync button (zero background polling) ---
+  let bvLiveSyncPending = false;
+  let bvPollInFlight = false;
+  let bvFollowupTimer = null;
+  let bvLastSyncLabel = "Sync on open / button";
+
+  function bvSetSyncStatus(text) {
+    bvLastSyncLabel = text;
+    const el = document.getElementById("bv-inbox-sync-status");
+    if (el) el.textContent = text;
+  }
+
+  function bvRunSyncPoll(manual, onDone, isFollowup) {
+    if (window.__bvOfflineApp || window.__bvScriptable) { if (onDone) onDone(); return; }
+    if (typeof google === "undefined" || !google.script || !google.script.run) { if (onDone) onDone(); return; }
+    if (bvPollInFlight) { if (onDone) onDone(); return; }
+    bvPollInFlight = true;
+    if (manual && !isFollowup) {
+      clearTimeout(bvFollowupTimer);
+      bvFollowupTimer = null;
+      bvSetSyncStatus("Waking iCloud…");
+    }
+    google.script.run
+      .withFailureHandler((err) => {
+        bvPollInFlight = false;
+        bvSetSyncStatus("Sync error: " + ((err && err.message) || err));
+        if (manual && !isFollowup && typeof showToast === "function") showToast("Sync check failed");
+        if (onDone) onDone();
+      })
+      .withSuccessHandler((res) => {
+        bvPollInFlight = false;
+        const ts = (res && res.lastCheck) || new Date().toTimeString().slice(0, 8);
+        const waiting = (res && res.icloudWaiting) || 0;
+        if (res && res.error) {
+          bvSetSyncStatus("Sync issue · " + ts);
+        } else if (waiting > 0) {
+          bvSetSyncStatus("Downloading " + waiting + " from iCloud…");
+        } else {
+          bvSetSyncStatus("Synced " + ts);
+        }
+        const hasNew = (res && res.changed) || bvLiveSyncPending;
+        if (!hasNew) {
+          // iCloud takes ~5-12s after brctl status wakes it up — do ONE quiet follow-up check after manual Sync
+          if (manual && !isFollowup) {
+            bvSetSyncStatus(waiting > 0 ? "Downloading " + waiting + " from iCloud… (rechecking in 10s)" : "Waiting for iCloud… (rechecking in 10s)");
+            if (typeof showToast === "function") {
+              showToast(waiting > 0 ? "Downloading " + waiting + " file(s) — rechecking in 10s…" : "Woke iCloud — rechecking in 10s…");
+            }
+            bvFollowupTimer = setTimeout(() => {
+              bvFollowupTimer = null;
+              bvRunSyncPoll(true, null, true);
+            }, 10000);
+          } else if (manual && isFollowup && typeof showToast === "function") {
+            showToast(waiting > 0 ? "Still downloading " + waiting + " file(s) from iCloud" : "Up to date (checked " + ts + ")");
+          }
+          if (onDone) onDone();
+          return;
+        }
+        clearTimeout(bvFollowupTimer);
+        bvFollowupTimer = null;
+        if (bvHasActiveEdit()) {
+          if (!bvLiveSyncPending && typeof showToast === "function") {
+            showToast("Phone changes ready — finish your edit to refresh");
+          }
+          bvLiveSyncPending = true;
+          if (onDone) onDone();
+          return;
+        }
+        bvLiveSyncPending = false;
+        const nE = (res && res.edits) || 0;
+        const nS = (res && res.shots) || 0;
+        const parts = [];
+        if (nE) parts.push(nE + " edit" + (nE === 1 ? "" : "s"));
+        if (nS) parts.push(nS + " photo" + (nS === 1 ? "" : "s"));
+        const msg = parts.length ? "Loading changes from phone (" + parts.join(", ") + ")…" : "Loading changes from phone…";
+        const wasInbox = bvInboxOpen;
+        const page = activePage();
+        if (typeof showToast === "function") showToast(msg);
+        if (nS > 0 && !wasInbox && page !== "inbox") refreshInboxBadge();
+        if (typeof loadData === "function") {
+          loadData(() => {
+            if (wasInbox || page === "inbox") {
+              openInboxPage();
+            } else if (typeof renderPage === "function") {
+              renderPage(page);
+              const contentEl = document.getElementById("content");
+              if (contentEl && !contentEl.innerHTML.trim() && typeof navigate === "function") {
+                navigate("dashboard");
+              }
+            }
+          });
+        } else if (wasInbox || page === "inbox") {
+          openInboxPage();
+        }
+        if (onDone) onDone();
+      })
+      .bvPollSyncNow();
+  }
+
+  function bvMaybeShowOnboarding() {
+    if (window.__bvOfflineApp || window.__bvScriptable) return;
+    if (!window.google || !google.script || !google.script.run || !google.script.run.bvGetOnboardingState) return;
+    google.script.run.withSuccessHandler((st) => {
+      if (!st || st.onboardingCompleted) return;
+      if (document.getElementById("bv-onboarding-modal")) return;
+      const wrap = document.createElement("div");
+      wrap.id = "bv-onboarding-modal";
+      wrap.className = "bv-note-modal-backdrop";
+      wrap.style.zIndex = "99999";
+      const hasIcloud = !!(st.icloudDetected && st.icloudDetected.trim());
+      wrap.innerHTML = `
+        <div class="bv-note-modal-card" role="dialog" aria-modal="true" aria-label="Welcome to BonusVault" style="max-width:520px;">
+          <div class="bv-note-modal-head">
+            <div>
+              <h3 style="font-size:20px;color:var(--accent,#00ff9d);">Welcome to BonusVault</h3>
+              <div style="font-size:13px;color:var(--muted,#999);margin-top:4px;">Private, local-first bank bonus tracker — zero accounts or API keys required.</div>
+            </div>
+          </div>
+          <div class="bv-note-modal-body" style="white-space:normal;display:flex;flex-direction:column;gap:14px;">
+            <div>
+              <label style="display:block;font-size:12.5px;font-weight:600;margin-bottom:5px;">Your first profile name</label>
+              <input id="bv-ob-prof-name" type="text" placeholder="e.g., Personal" value="Personal" style="width:100%;" />
+              <div style="font-size:11.5px;color:var(--muted,#888);margin-top:4px;">You can add unlimited profiles later (Partner, Business, etc.) from the sidebar.</div>
+            </div>
+            <div>
+              <label style="display:block;font-size:12.5px;font-weight:600;margin-bottom:6px;">Cloud sync folder</label>
+              ${hasIcloud ? `<label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:6px;cursor:pointer;"><input type="radio" name="bv-ob-sync" value="icloud" checked /> Use iCloud Drive (auto-detected)</label>` : ""}
+              <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:6px;cursor:pointer;"><input type="radio" name="bv-ob-sync" value="custom" ${!hasIcloud ? "checked" : ""} /> Pick a folder (Dropbox, OneDrive, Google Drive, Syncthing, Nextcloud)</label>
+              <div id="bv-ob-custom-row" style="display:${!hasIcloud ? "flex" : "none"};gap:8px;margin-bottom:8px;">
+                <input id="bv-ob-sync-path" type="text" placeholder="Select a synced folder…" style="flex:1;" />
+                <button type="button" class="btn" id="bv-ob-browse">Browse…</button>
+              </div>
+              <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;"><input type="radio" name="bv-ob-sync" value="local" /> Skip for now (local-only on this computer)</label>
+            </div>
+            <label style="display:flex;align-items:center;gap:8px;font-size:13px;padding:10px 12px;border-radius:10px;background:var(--bv-raised,#1a1a1a);border:1px solid var(--bv-border,#333);cursor:pointer;">
+              <input type="checkbox" id="bv-ob-sample" /> Load fictional sample data to explore BonusVault
+            </label>
+          </div>
+          <div class="bv-note-modal-foot">
+            <button type="button" class="btn btn-primary" id="bv-ob-start" style="width:100%;">Get Started</button>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(wrap);
+      const customRow = wrap.querySelector("#bv-ob-custom-row");
+      wrap.querySelectorAll('input[name="bv-ob-sync"]').forEach((r) => {
+        r.onchange = () => { customRow.style.display = r.value === "custom" && r.checked ? "flex" : "none"; };
+      });
+      wrap.querySelector("#bv-ob-browse").onclick = () => {
+        google.script.run.withSuccessHandler((res) => {
+          if (res && res.ok && res.path) wrap.querySelector("#bv-ob-sync-path").value = res.path;
+        }).bvPickFolder("Choose BonusVault Sync Folder");
+      };
+      wrap.querySelector("#bv-ob-start").onclick = () => {
+        const modeEl = wrap.querySelector('input[name="bv-ob-sync"]:checked');
+        const syncMode = modeEl ? modeEl.value : "local";
+        const syncFolder = wrap.querySelector("#bv-ob-sync-path").value.trim();
+        const profileName = wrap.querySelector("#bv-ob-prof-name").value.trim() || "Personal";
+        const loadSampleData = wrap.querySelector("#bv-ob-sample").checked;
+        wrap.querySelector("#bv-ob-start").disabled = true;
+        google.script.run.withSuccessHandler(() => {
+          wrap.remove();
+          bvHardReload();
+        }).withFailureHandler((e) => {
+          wrap.querySelector("#bv-ob-start").disabled = false;
+          if (typeof showToast === "function") showToast("Setup error: " + (e.message || e));
+        }).bvCompleteOnboarding({ syncMode, syncFolder, profileName, loadSampleData });
+      };
+    }).bvGetOnboardingState();
+  }
+
+  function bvStartDesktopLiveSync() {
+    if (window.__bvOfflineApp || window.__bvScriptable) return;
+    bvRunSyncPoll(false);
+    bvMaybeShowOnboarding();
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    const content = document.getElementById("content");
+    if (content) bvObserver = new MutationObserver(schedule);
+    bvWrapRenderPipeline();
+    runEnhancements();
+    setTimeout(() => { bvWrapRenderPipeline(); bvRefreshProfiles(); }, 180);
+    setTimeout(() => { bvWrapRenderPipeline(); bvSyncNavPill(); }, 400);
+    setTimeout(bvStartDesktopLiveSync, 2500);
+    window.addEventListener("resize", () => {
+      bvSyncNavPill();
+      bvSyncSegThumbs();
+    });
+    document.addEventListener("click", (e) => {
+      if (e.target && e.target.closest && e.target.closest(".sidebar .nav-item, .bv-dt-seg button, .bv-inbox-tabs button")) {
+        bvSyncNavPill();
+        requestAnimationFrame(() => {
+          bvSyncNavPill();
+          bvSyncSegThumbs();
+        });
+      }
+    }, true);
+  });
+})();

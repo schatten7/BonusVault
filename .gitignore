@@ -1,0 +1,33 @@
+# Existing local macOS app & personal folders (kept untouched on disk, never committed)
+BonusVault.app/
+ai_studio_handoff/
+desktop/
+*.shortcut
+*.plist
+
+# Build artifacts
+src-tauri/target/
+src-tauri/gen/
+target/
+dist/
+node_modules/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.tmp
+*.log
+.vscode/
+.idea/
+
+# Local runtime data & backups (safety guard)
+data.json
+profiles.json
+BonusVault*.xlsx
+BonusVault*.ics
+BonusVault-App.html
+BonusVault.html
+backups/
+inbox/
+inbox_thumbs/

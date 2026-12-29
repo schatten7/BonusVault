@@ -1,0 +1,418 @@
+/* ============================================================================
+   BonusVault Responsive Multi-Device Layout Architecture
+   Pure CSS breakpoints (640px, 768px, 860px, 1024px, 1280px) — ZERO JS resize listeners!
+   Keeps your EXACT BonusVault colors, fonts, rainbow accent, and animations.
+   ============================================================================ */
+:root {
+  --layout-sidebar-w: 16rem;
+  --layout-content-max-w: 72rem;
+  --layout-main-pad-x: 1rem;
+  --layout-main-pad-top: 1.25rem;
+  --layout-main-pad-bottom: 7rem;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --bottom-nav-item-min-h: 58px;
+  --floating-offset-mobile: 6rem;
+  --floating-offset-desktop: 1.5rem;
+  --control-min-h: 42px;
+  --compact-control-min-h: 36px;
+  --modal-max-h-desktop: 88dvh;
+  --z-mobile-header: 900;
+  --z-bottom-nav: 950;
+  --z-drawer: 1400;
+  --z-toast: 2200;
+}
+
+html, body { overflow-x: hidden; }
+
+/* Hide mobile chrome on desktop (>= 860px) */
+#bv-mobile-topbar,
+#bv-bottom-tabs,
+#bv-more-overlay { display: none; }
+
+@keyframes bvSheetUp {
+  from { opacity: 0.6; transform: translateY(28px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* ============================================================================
+   Mobile & Narrow Split-Screen (< 860px): Top Bar + 5-Tab Bottom Bar + Sheets
+   ============================================================================ */
+@media (max-width: 859px) {
+  body {
+    flex-direction: column !important;
+    height: auto !important;
+    min-height: 100dvh !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+  }
+
+  /* Hide desktop sidebar (navigation moves to bottom tabs + More sheet) */
+  .sidebar { display: none !important; }
+
+  /* Sticky compact mobile header */
+  #bv-mobile-topbar {
+    position: sticky;
+    top: 0;
+    z-index: var(--z-mobile-header);
+    display: flex !important;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: calc(0.625rem + var(--safe-top)) 1rem 0.625rem;
+    background: color-mix(in srgb, var(--surface, #111111) 92%, transparent);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--bv-border, #262626);
+  }
+  #bv-mobile-brand {
+    font-size: 20px;
+    font-weight: 800;
+    letter-spacing: -0.6px;
+    color: var(--accent, #00ff9d);
+    white-space: nowrap;
+  }
+  #bv-mobile-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  #bv-mobile-profile-sel {
+    min-height: 34px;
+    max-width: 132px;
+    margin: 0 !important;
+    padding: 4px 10px !important;
+    font-size: 13px !important;
+    border-radius: 10px !important;
+    background: var(--bv-field, var(--surface, #1a1a1a)) !important;
+    color: var(--text, #f0f0f0) !important;
+    border: 1px solid var(--bv-border, #333) !important;
+  }
+
+  /* Main content clears bottom tab bar */
+  .main-content {
+    flex: 1 1 auto !important;
+    width: 100% !important;
+    max-width: var(--layout-content-max-w);
+    margin-inline: auto;
+    padding: var(--layout-main-pad-top) var(--layout-main-pad-x) var(--layout-main-pad-bottom) !important;
+    overflow-y: visible !important;
+  }
+
+  .header {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    align-items: flex-end !important;
+    justify-content: space-between !important;
+    gap: 0.75rem !important;
+    margin-bottom: 1.1rem !important;
+  }
+  .page-title {
+    font-size: 26px !important;
+    line-height: 1.15 !important;
+  }
+  .header .btn {
+    min-height: var(--control-min-h);
+    white-space: nowrap;
+  }
+
+  /* Adaptive card & KPI grids */
+  .bv-tax-summary-grid {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 0.75rem !important;
+  }
+  .account-grid,
+  #dash-grid,
+  #dash-portal-grid,
+  #bv-bank-grid,
+  #bv-portal-grid,
+  #bv-legacy-grid {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) !important;
+    gap: 0.75rem !important;
+  }
+  .bv-full-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  /* Toolbars stack cleanly (no horizontal scroll) */
+  .bv-dt-toolbar {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 0.65rem !important;
+  }
+  .bv-dt-inline-search {
+    flex: 0 0 auto !important;
+    width: 100% !important;
+    max-width: none !important;
+    height: 42px !important;
+    min-height: 42px !important;
+    max-height: 42px !important;
+    margin: 0 !important;
+    padding: 0 14px !important;
+  }
+  .bv-dt-seg, .bv-dt-toggle-group {
+    width: 100% !important;
+    display: grid !important;
+    grid-auto-flow: column !important;
+    grid-auto-columns: minmax(0, 1fr) !important;
+  }
+  .bv-dt-toggle-btn {
+    min-height: var(--compact-control-min-h);
+    text-align: center;
+    white-space: nowrap;
+  }
+
+  .card {
+    padding: 14px !important;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Full-screen sheet modals on mobile (< 860px) */
+  .modal[style*="flex"] {
+    align-items: flex-end !important;
+    padding: 0 !important;
+  }
+  .modal-content,
+  .bv-account-editor,
+  .bv-guided-editor {
+    width: 100% !important;
+    max-width: 100% !important;
+    height: 100dvh !important;
+    max-height: 100dvh !important;
+    border-radius: 0 !important;
+    border: 0 !important;
+    padding: 0 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    animation: bvSheetUp 240ms cubic-bezier(0.16, 1, 0.3, 1) both !important;
+  }
+  .modal-content:not(.bv-account-editor):not(.bv-guided-editor) {
+    padding: calc(1rem + var(--safe-top)) 1.15rem calc(1.25rem + var(--safe-bottom)) !important;
+    overflow-y: auto !important;
+  }
+  .bv-acc-header {
+    padding: calc(0.9rem + var(--safe-top)) 1rem 0.9rem !important;
+    flex-shrink: 0 !important;
+  }
+  .bv-acc-footer {
+    padding: 0.85rem 1rem calc(0.85rem + var(--safe-bottom)) !important;
+    flex-shrink: 0 !important;
+  }
+  .bv-acc-workspace {
+    grid-template-columns: 1fr !important;
+    flex: 1 1 0% !important;
+    min-height: 0 !important;
+  }
+  .bv-acc-sidebar {
+    display: flex !important;
+    flex-direction: row !important;
+    overflow-x: auto !important;
+    border-right: 0 !important;
+    border-bottom: 1px solid var(--bv-border, #292929) !important;
+    padding: 8px 10px !important;
+    gap: 6px !important;
+    flex-shrink: 0 !important;
+  }
+  .bv-acc-sidebar-title,
+  .bv-acc-sidebar-note { display: none !important; }
+  .bv-acc-nav-button {
+    width: auto !important;
+    white-space: nowrap !important;
+    padding: 8px 12px !important;
+    margin: 0 !important;
+  }
+  .bv-acc-content {
+    padding: 1rem !important;
+    overflow-y: auto !important;
+  }
+  .bv-acc-grid { grid-template-columns: 1fr !important; }
+
+  /* Fixed 5-column Bottom Tab Bar */
+  #bv-bottom-tabs {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: var(--z-bottom-nav);
+    display: grid !important;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    padding-bottom: var(--safe-bottom);
+    background: color-mix(in srgb, var(--surface, #111111) 94%, transparent);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-top: 1px solid var(--bv-border, #262626);
+  }
+  .bv-btab {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    min-height: var(--bottom-nav-item-min-h);
+    padding: 4px 2px;
+    background: transparent;
+    border: 0;
+    color: var(--muted, #888);
+    font-family: inherit;
+    font-size: 10.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: color 0.16s ease, transform 0.12s ease;
+  }
+  .bv-btab:active { transform: scale(0.94); }
+  .bv-btab .bv-btab-ico { font-size: 19px; line-height: 1.1; }
+  .bv-btab.active { color: var(--accent, #00ff9d); }
+
+  /* Slide-up "More" bottom sheet drawer */
+  #bv-more-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-drawer);
+    display: none;
+    align-items: flex-end;
+    background: rgba(0, 0, 0, 0.55);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+  }
+  #bv-more-overlay.open { display: flex !important; }
+  #bv-more-sheet {
+    width: 100%;
+    border-top-left-radius: 1.5rem;
+    border-top-right-radius: 1.5rem;
+    padding: 1.15rem 1.15rem calc(1.25rem + var(--safe-bottom));
+    background: var(--surface, #141414);
+    border-top: 1px solid var(--bv-border-hover, #333);
+    animation: bvSheetUp 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+  .bv-more-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--muted, #888);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    margin-bottom: 10px;
+    padding-left: 2px;
+  }
+  .bv-more-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.6rem;
+  }
+  .bv-more-item {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    min-height: 48px;
+    padding: 0 0.875rem;
+    border-radius: 12px;
+    border: 1px solid var(--bv-border, #2a2a2a);
+    background: var(--bv-raised, #1d1d1d);
+    color: var(--text, #f0f0f0);
+    font-family: inherit;
+    font-size: 13.5px;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+  }
+  .bv-more-item:active { transform: scale(0.97); }
+
+  /* Mobile Dashboard (< 860px): Upcoming Interventions at top, hide accounts & portal offers (Accounts tab only) */
+  #content:has(#upcoming-interventions-card) {
+    display: flex !important;
+    flex-direction: column !important;
+  }
+  #content:has(#upcoming-interventions-card) > .header {
+    order: 0;
+  }
+  #content:has(#upcoming-interventions-card) > #upcoming-interventions-card {
+    order: 1;
+    margin-bottom: 16px !important;
+  }
+  #content:has(#upcoming-interventions-card) > div:has(#dash-grid) {
+    display: none !important;
+  }
+  #content:has(#upcoming-interventions-card) > div:has(.stat) {
+    order: 2;
+  }
+
+  /* Toasts clear the bottom tab bar (and stack cleanly when Undo toast is visible) */
+  .toast, .bv-undo-toast {
+    bottom: var(--floating-offset-mobile) !important;
+    right: 1rem !important;
+    left: 1rem !important;
+    z-index: var(--z-toast) !important;
+  }
+  .bv-undo-toast {
+    justify-content: space-between !important;
+  }
+  body:has(.bv-undo-toast) .toast {
+    bottom: calc(var(--floating-offset-mobile) + 60px) !important;
+  }
+}
+
+/* sm (>= 640px): horizontal toolbars & 2-col forms/full-grid */
+@media (min-width: 640px) and (max-width: 859px) {
+  .bv-dt-toolbar {
+    flex-direction: row !important;
+    align-items: center !important;
+  }
+  .bv-dt-inline-search { max-width: 24rem !important; }
+  .bv-dt-seg, .bv-dt-toggle-group { width: auto !important; display: inline-grid !important; }
+  .bv-full-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+  .bv-acc-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+}
+
+/* md (>= 768px): 2-column card grids */
+@media (min-width: 768px) and (max-width: 859px) {
+  .account-grid,
+  #dash-grid,
+  #dash-portal-grid,
+  #bv-bank-grid,
+  #bv-portal-grid,
+  #bv-legacy-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+}
+
+/* Desktop (>= 860px): Sticky sidebar + centered modals */
+@media (min-width: 860px) {
+  .sidebar {
+    position: sticky !important;
+    top: 0 !important;
+    height: 100dvh !important;
+    width: var(--layout-sidebar-w) !important;
+    flex-shrink: 0 !important;
+  }
+  .main-content {
+    flex: 1 1 0% !important;
+    min-width: 0 !important;
+    padding: 1.75rem 2rem 3rem !important;
+  }
+  .modal-content,
+  .bv-account-editor,
+  .bv-guided-editor {
+    max-height: var(--modal-max-h-desktop);
+  }
+}
+
+/* lg (>= 1024px): 4-column summary KPI grid */
+@media (min-width: 1024px) {
+  .bv-tax-summary-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  }
+}
+
+/* xl (>= 1280px): 3-column dashboard account preview grid */
+@media (min-width: 1280px) {
+  #dash-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .modal-content, #bv-more-sheet { animation: none !important; }
+}
