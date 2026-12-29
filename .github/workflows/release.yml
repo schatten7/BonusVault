@@ -78,6 +78,6 @@ jobs:
             - **Linux (64-bit):** `.AppImage` or `.deb`
 
             > **Note:** These v1 builds are unsigned. On macOS, right-click → Open (or run `xattr -cr /Applications/BonusVault.app`). On Windows, click **More info → Run anyway** on SmartScreen.
-          releaseDraft: true
+          releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
