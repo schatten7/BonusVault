@@ -168,9 +168,14 @@ fn dispatch_rpc(
                     "custom" => {
                         let custom = as_str(&opts, "syncFolder").trim().to_string();
                         if !custom.is_empty() {
-                            let target = store::expand_tilde(&custom);
+                            let raw_target = store::expand_tilde(&custom);
+                            let (target, is_icloud, _) = store::normalize_sync_folder(&raw_target);
                             fs::create_dir_all(&target).map_err(|e| e.to_string())?;
-                            next_cfg.sync_folder = Some(target.to_string_lossy().to_string());
+                            next_cfg.sync_folder = if is_icloud {
+                                None
+                            } else {
+                                Some(target.to_string_lossy().to_string())
+                            };
                         }
                     }
                     _ => {}
@@ -220,17 +225,23 @@ fn dispatch_rpc(
             let active_root = store::active_sync_root(&cfg)
                 .map(|p| p.to_string_lossy().to_string())
                 .unwrap_or_default();
+            let is_using_icloud = !active_root.is_empty()
+                && !icloud.is_empty()
+                && active_root.trim_end_matches(|c| c == '/' || c == '\\')
+                    == icloud.trim_end_matches(|c| c == '/' || c == '\\');
             let mode = match &cfg.sync_folder {
                 None => {
                     if icloud.is_empty() { "local" } else { "icloud" }
                 }
                 Some(s) if s.trim().is_empty() => "local",
+                Some(_) if is_using_icloud => "icloud",
                 Some(_) => "custom",
             };
             Ok(json!({
                 "mode": mode,
                 "activeFolder": active_root,
                 "icloudDetected": icloud,
+                "isUsingIcloud": is_using_icloud || mode == "icloud",
                 "isLocalOnly": active_root.is_empty(),
                 "os": std::env::consts::OS,
             }))
@@ -239,14 +250,21 @@ fn dispatch_rpc(
             let raw = arg_str(args, 0).trim().to_string();
             let mode = arg_str(args, 1);
             let mut next_cfg = cfg.clone();
+            let mut was_auto_nested = false;
             if mode == "icloud" {
                 next_cfg.sync_folder = None;
             } else if mode == "local" || (raw.is_empty() && mode != "icloud") {
                 next_cfg.sync_folder = Some(String::new());
             } else {
-                let target = store::expand_tilde(&raw);
+                let raw_target = store::expand_tilde(&raw);
+                let (target, is_icloud, nested) = store::normalize_sync_folder(&raw_target);
+                was_auto_nested = nested;
                 fs::create_dir_all(&target).map_err(|e| format!("Could not create folder: {e}"))?;
-                next_cfg.sync_folder = Some(target.to_string_lossy().to_string());
+                next_cfg.sync_folder = if is_icloud {
+                    None
+                } else {
+                    Some(target.to_string_lossy().to_string())
+                };
             }
             store::save_config(&next_cfg)?;
             // Merge immediately with chosen folder so existing synced data comes right in!
@@ -256,6 +274,7 @@ fn dispatch_rpc(
             Ok(json!({
                 "ok": true,
                 "activeFolder": store::active_sync_root(&next_cfg).map(|p| p.to_string_lossy().to_string()).unwrap_or_default(),
+                "wasAutoNested": was_auto_nested,
                 "edits": edits,
                 "shots": shots,
                 "icloudWaiting": waiting,
@@ -273,7 +292,18 @@ fn dispatch_rpc(
                 .set_title(&title)
                 .blocking_pick_folder();
             Ok(match picked {
-                Some(fp) => json!({ "ok": true, "path": fp.to_string() }),
+                Some(fp) => {
+                    let raw_path = fp.to_string();
+                    let (effective, is_icloud, was_nested) =
+                        store::normalize_sync_folder(Path::new(&raw_path));
+                    json!({
+                        "ok": true,
+                        "path": effective.to_string_lossy().to_string(),
+                        "rawPath": raw_path,
+                        "isIcloud": is_icloud,
+                        "wasAutoNested": was_nested,
+                    })
+                }
                 None => json!({ "ok": false, "path": "" }),
             })
         }

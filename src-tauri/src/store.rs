@@ -213,7 +213,7 @@ pub fn save_store_raw(pid: &str, store: &Value) -> Result<(), String> {
     write_json_atomic(&profile_data_file(pid), store)
 }
 
-pub fn detect_icloud_dir() -> Option<PathBuf> {
+pub fn icloud_root_dir() -> Option<PathBuf> {
     let home = dirs::home_dir()?;
     #[cfg(target_os = "macos")]
     {
@@ -222,7 +222,7 @@ pub fn detect_icloud_dir() -> Option<PathBuf> {
             .join("Mobile Documents")
             .join("com~apple~CloudDocs");
         if root.exists() {
-            return Some(root.join("BonusVault"));
+            return Some(root);
         }
     }
     #[cfg(target_os = "windows")]
@@ -232,11 +232,92 @@ pub fn detect_icloud_dir() -> Option<PathBuf> {
             home.join("Apple").join("iCloudDrive"),
         ] {
             if candidate.exists() {
-                return Some(candidate.join("BonusVault"));
+                return Some(candidate);
             }
         }
     }
     None
+}
+
+pub fn detect_icloud_dir() -> Option<PathBuf> {
+    icloud_root_dir().map(|root| root.join("BonusVault"))
+}
+
+fn clean_path_str(p: &Path) -> String {
+    let s = p.to_string_lossy().to_string();
+    let trimmed = s.trim_end_matches(|c| c == '/' || c == '\\');
+    if trimmed.is_empty() { s } else { trimmed.to_string() }
+}
+
+fn is_known_root_folder_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "com~apple~clouddocs"
+            | "iclouddrive"
+            | "dropbox"
+            | "onedrive"
+            | "google drive"
+            | "my drive"
+            | "nextcloud"
+            | "owncloud"
+            | "desktop"
+            | "documents"
+            | "downloads"
+    ) || lower.starts_with("onedrive - ")
+        || lower.starts_with("onedrive – ")
+}
+
+/// Normalize a user-chosen sync folder so BonusVault never litters the root of
+/// iCloud Drive / Dropbox / OneDrive / Google Drive / Documents / Desktop.
+/// Returns `(effective_path, is_icloud, was_auto_nested)`.
+pub fn normalize_sync_folder(path: &Path) -> (PathBuf, bool, bool) {
+    let cleaned = PathBuf::from(clean_path_str(path));
+    let cleaned_key = clean_path_str(&cleaned);
+
+    // Check against detected iCloud Drive root and BonusVault subfolder.
+    if let Some(root) = icloud_root_dir() {
+        let root_key = clean_path_str(&root);
+        let bv_path = root.join("BonusVault");
+        let bv_key = clean_path_str(&bv_path);
+        if cleaned_key == root_key {
+            return (bv_path, true, true);
+        }
+        if cleaned_key == bv_key {
+            return (bv_path, true, false);
+        }
+    }
+
+    // Also match the canonical macOS CloudDocs path string even if TCC hadn't
+    // made it visible before the user selected it.
+    let lower_full = cleaned_key.to_ascii_lowercase().replace('\\', "/");
+    let is_cloud_docs_root = lower_full.ends_with("/library/mobile documents/com~apple~clouddocs");
+    let is_cloud_docs_bv =
+        lower_full.ends_with("/library/mobile documents/com~apple~clouddocs/bonusvault");
+    if is_cloud_docs_root {
+        return (cleaned.join("BonusVault"), true, true);
+    }
+    if is_cloud_docs_bv {
+        return (cleaned, true, false);
+    }
+
+    // If it already contains BonusVault sync data, respect it as-is.
+    if cleaned.join("profiles.json").exists() || cleaned.join("profiles").is_dir() {
+        return (cleaned, false, false);
+    }
+
+    let is_home = dirs::home_dir()
+        .map(|h| clean_path_str(&h) == cleaned_key)
+        .unwrap_or(false);
+    let base_name = cleaned
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("");
+    if is_home || is_known_root_folder_name(base_name) {
+        return (cleaned.join("BonusVault"), false, true);
+    }
+
+    (cleaned, false, false)
 }
 
 pub fn scriptable_docs_dir() -> Option<PathBuf> {
@@ -424,4 +505,43 @@ pub fn save_dashboard_layout(pid: &str, patch: &Value) -> Result<Value, String> 
     }
     write_json_atomic(&dashboard_layout_file(), &raw)?;
     Ok(get_dashboard_layout(pid))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_sync_folder_nests_cloud_and_user_roots() {
+        let (p, is_icloud, nested) = normalize_sync_folder(Path::new(
+            "/Users/alice/Library/Mobile Documents/com~apple~CloudDocs",
+        ));
+        assert_eq!(
+            p,
+            PathBuf::from("/Users/alice/Library/Mobile Documents/com~apple~CloudDocs/BonusVault")
+        );
+        assert!(is_icloud);
+        assert!(nested);
+
+        let (p2, is_icloud2, nested2) = normalize_sync_folder(Path::new(
+            "/Users/alice/Library/Mobile Documents/com~apple~CloudDocs/BonusVault",
+        ));
+        assert_eq!(
+            p2,
+            PathBuf::from("/Users/alice/Library/Mobile Documents/com~apple~CloudDocs/BonusVault")
+        );
+        assert!(is_icloud2);
+        assert!(!nested2);
+
+        let (p3, is_icloud3, nested3) = normalize_sync_folder(Path::new("/Users/alice/Dropbox"));
+        assert_eq!(p3, PathBuf::from("/Users/alice/Dropbox/BonusVault"));
+        assert!(!is_icloud3);
+        assert!(nested3);
+
+        let (p4, is_icloud4, nested4) =
+            normalize_sync_folder(Path::new("/Users/alice/Sync/MyCustomVault"));
+        assert_eq!(p4, PathBuf::from("/Users/alice/Sync/MyCustomVault"));
+        assert!(!is_icloud4);
+        assert!(!nested4);
+    }
 }

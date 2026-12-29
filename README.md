@@ -20,10 +20,11 @@ A **local-first, privacy-respecting desktop app** for tracking bank account bonu
    - **Windows (64-bit):** `BonusVault_*_x64-setup.exe` or `.msi`
    - **Linux (64-bit):** `BonusVault_*_amd64.AppImage` or `.deb`
 2. **Unsigned v1 note** (these builds aren't code-signed yet):
-   - **macOS:** If Gatekeeper says the app can't be opened, right-click `BonusVault.app` → **Open**, or run:
+   - **macOS:** After dragging `BonusVault.app` into **Applications**, open the **Terminal** app (Spotlight → `Terminal`), paste the command below, and press **Return**:
      ```bash
      xattr -cr /Applications/BonusVault.app
      ```
+     Then launch BonusVault normally from Applications or Spotlight. (On newer macOS versions, right-click → Open no longer bypasses Gatekeeper.)
    - **Windows:** If SmartScreen appears, click **More info → Run anyway**.
    - **Linux (`.AppImage`):** Make it executable (`chmod +x BonusVault_*.AppImage`) and run it.
 3. Launch **BonusVault** — on first run, the welcome wizard lets you:

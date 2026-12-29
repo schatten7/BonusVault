@@ -630,7 +630,9 @@
       th.classList.toggle("bv-dt-hidden-col", !keep.includes(idx));
     });
 
-    table.querySelectorAll("tr.bv-dt-detail-row").forEach((r) => r.remove());
+    if (force) {
+      table.querySelectorAll("tr.bv-dt-detail-row").forEach((r) => r.remove());
+    }
 
     table.querySelectorAll("tbody tr").forEach((tr) => {
       if (tr.classList.contains("bv-dt-detail-row")) return;
@@ -2482,7 +2484,7 @@
       google.script.run.withSuccessHandler((s) => {
         if (!s) return;
         input.value = s.activeFolder || "";
-        if (s.icloudDetected) {
+        if (s.icloudDetected && !s.isUsingIcloud) {
           icloudBtn.style.display = "";
           icloudBtn.title = s.icloudDetected;
         } else {
@@ -2497,7 +2499,24 @@
 
     card.querySelector("#bv-sync-browse-btn").onclick = () => {
       google.script.run.withSuccessHandler((res) => {
-        if (res && res.ok && res.path) input.value = res.path;
+        if (res && res.ok && res.path) {
+          input.value = res.path;
+          if (res.wasAutoNested) {
+            status.textContent = `Using subfolder "${res.path}" so ${res.isIcloud ? "iCloud Drive" : "that folder"} stays tidy — click Save to apply.`;
+          } else if (res.isIcloud) {
+            status.textContent = `Selected iCloud Drive folder: ${res.path} — click Save to apply.`;
+          }
+          // Re-check iCloud detection in case macOS just granted permission.
+          google.script.run.withSuccessHandler((s) => {
+            if (!s) return;
+            if (s.icloudDetected && !s.isUsingIcloud && !res.isIcloud) {
+              icloudBtn.style.display = "";
+              icloudBtn.title = s.icloudDetected;
+            } else {
+              icloudBtn.style.display = "none";
+            }
+          }).bvGetSyncSettings();
+        }
       }).bvPickFolder("Choose BonusVault Sync Folder");
     };
     card.querySelector("#bv-sync-save-btn").onclick = () => {
@@ -4162,10 +4181,11 @@
               <label style="display:block;font-size:12.5px;font-weight:600;margin-bottom:6px;">Cloud sync folder</label>
               ${hasIcloud ? `<label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:6px;cursor:pointer;"><input type="radio" name="bv-ob-sync" value="icloud" checked /> Use iCloud Drive (auto-detected)</label>` : ""}
               <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:6px;cursor:pointer;"><input type="radio" name="bv-ob-sync" value="custom" ${!hasIcloud ? "checked" : ""} /> Pick a folder (Dropbox, OneDrive, Google Drive, Syncthing, Nextcloud)</label>
-              <div id="bv-ob-custom-row" style="display:${!hasIcloud ? "flex" : "none"};gap:8px;margin-bottom:8px;">
+              <div id="bv-ob-custom-row" style="display:${!hasIcloud ? "flex" : "none"};gap:8px;margin-bottom:4px;">
                 <input id="bv-ob-sync-path" type="text" placeholder="Select a synced folder…" style="flex:1;" />
                 <button type="button" class="btn" id="bv-ob-browse">Browse…</button>
               </div>
+              <div id="bv-ob-browse-hint" style="display:none;font-size:11.5px;color:var(--muted,#888);margin-bottom:8px;"></div>
               <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;"><input type="radio" name="bv-ob-sync" value="local" /> Skip for now (local-only on this computer)</label>
             </div>
             <label style="display:flex;align-items:center;gap:10px;margin:0;font-size:13px;padding:10px 12px;border-radius:10px;background:var(--bv-raised,#1a1a1a);border:1px solid var(--bv-border,#333);cursor:pointer;color:var(--text,#f0f0f0);">
@@ -4184,7 +4204,19 @@
       });
       wrap.querySelector("#bv-ob-browse").onclick = () => {
         google.script.run.withSuccessHandler((res) => {
-          if (res && res.ok && res.path) wrap.querySelector("#bv-ob-sync-path").value = res.path;
+          if (res && res.ok && res.path) {
+            wrap.querySelector("#bv-ob-sync-path").value = res.path;
+            const hint = wrap.querySelector("#bv-ob-browse-hint");
+            if (hint) {
+              if (res.wasAutoNested) {
+                hint.style.display = "block";
+                hint.textContent = `Using a BonusVault subfolder inside ${res.isIcloud ? "iCloud Drive" : "that folder"} so your files stay organized.`;
+              } else {
+                hint.style.display = "none";
+                hint.textContent = "";
+              }
+            }
+          }
         }).bvPickFolder("Choose BonusVault Sync Folder");
       };
       wrap.querySelector("#bv-ob-start").onclick = () => {

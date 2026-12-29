@@ -77,7 +77,13 @@ jobs:
             - **Windows (64-bit):** `.msi` or `-setup.exe`
             - **Linux (64-bit):** `.AppImage` or `.deb`
 
-            > **Note:** These v1 builds are unsigned. On macOS, right-click → Open (or run `xattr -cr /Applications/BonusVault.app`). On Windows, click **More info → Run anyway** on SmartScreen.
+            > **Note:** These v1 builds are unsigned.
+            > - **macOS:** After dragging **BonusVault.app** into **Applications**, open the **Terminal** app, paste the command below, and press **Return**:
+            >   ```bash
+            >   xattr -cr /Applications/BonusVault.app
+            >   ```
+            >   (Then open BonusVault normally from Applications or Spotlight. On newer macOS versions, right-click → Open no longer bypasses Gatekeeper.)
+            > - **Windows:** Click **More info → Run anyway** on SmartScreen.
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
