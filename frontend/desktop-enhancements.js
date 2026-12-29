@@ -2398,6 +2398,7 @@
     injectSyncSettings();
     injectCalendarSettings();
     injectNotifierSettings();
+    injectUpdatesSettings();
     injectProfilesSettings();
   }
 
@@ -4344,11 +4345,130 @@
     }).bvGetPlatformInfo();
   }
 
+  function bvInvokeTauri(cmd, args) {
+    const inv =
+      (window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke) ||
+      (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke);
+    if (typeof inv !== "function") return Promise.reject(new Error("Desktop updater unavailable."));
+    return inv(cmd, args || {});
+  }
+
+  function bvShowUpdateModal(info) {
+    const existing = document.getElementById("bv-update-modal");
+    if (existing) existing.remove();
+    const wrap = document.createElement("div");
+    wrap.id = "bv-update-modal";
+    wrap.className = "bv-note-modal-backdrop";
+    wrap.style.zIndex = "100001";
+    const notesText = (info.notes || "").trim() || "A new version of BonusVault is ready to install.";
+    wrap.innerHTML = `
+      <div class="bv-note-modal-card" role="dialog" aria-modal="true" aria-label="Update Available" style="max-width:480px;">
+        <div class="bv-note-modal-head">
+          <h3>Update Available — v${esc(info.version || "")}</h3>
+          <button type="button" class="bv-acc-close" aria-label="Close">×</button>
+        </div>
+        <div class="bv-note-modal-body" style="display:flex;flex-direction:column;gap:10px;white-space:normal;">
+          <div style="font-size:13px;color:var(--muted,#aaa);">
+            Current version: <strong>v${esc(info.currentVersion || "")}</strong> → New version: <strong>v${esc(info.version || "")}</strong>
+          </div>
+          <div style="max-height:220px;overflow:auto;padding:10px 12px;border-radius:10px;background:var(--bv-raised,#1a1a1a);border:1px solid var(--bv-border,#333);font-size:12.5px;line-height:1.5;white-space:pre-wrap;color:var(--text,#f0f0f0);">${esc(notesText)}</div>
+          <div id="bv-upd-progress" style="display:none;font-size:12.5px;color:var(--accent,#00ff9d);"></div>
+        </div>
+        <div class="bv-note-modal-foot">
+          <button type="button" class="btn" id="bv-upd-later">Later</button>
+          <button type="button" class="btn btn-primary" id="bv-upd-install">Install &amp; Restart</button>
+        </div>
+      </div>
+    `;
+    const close = () => {
+      document.removeEventListener("keydown", onKey);
+      wrap.remove();
+    };
+    const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); close(); } };
+    wrap.querySelector(".bv-acc-close").onclick = close;
+    wrap.querySelector("#bv-upd-later").onclick = close;
+    wrap.addEventListener("click", (e) => { if (e.target === wrap) close(); });
+    wrap.querySelector("#bv-upd-install").onclick = () => {
+      const btn = wrap.querySelector("#bv-upd-install");
+      const later = wrap.querySelector("#bv-upd-later");
+      const prog = wrap.querySelector("#bv-upd-progress");
+      btn.disabled = true;
+      later.disabled = true;
+      btn.textContent = "Installing…";
+      prog.style.display = "block";
+      prog.textContent = "Downloading and installing update… BonusVault will restart automatically.";
+      bvInvokeTauri("bv_install_update").catch((err) => {
+        btn.disabled = false;
+        later.disabled = false;
+        btn.textContent = "Install & Restart";
+        prog.style.color = "#ff6b6b";
+        prog.textContent = "Update failed: " + (err && err.message ? err.message : String(err));
+      });
+    };
+    document.addEventListener("keydown", onKey);
+    document.body.appendChild(wrap);
+  }
+
+  function bvCheckForUpdate(manual, statusEl) {
+    if (window.__bvOfflineApp || window.__bvScriptable) return;
+    if (manual && statusEl) statusEl.textContent = "Checking for updates…";
+    bvInvokeTauri("bv_check_update")
+      .then((res) => {
+        if (!res) return;
+        if (res.available) {
+          if (statusEl) statusEl.textContent = `Update available: v${res.version} (current: v${res.currentVersion})`;
+          bvShowUpdateModal(res);
+        } else if (res.ok) {
+          if (statusEl) statusEl.textContent = `You're up to date (v${res.currentVersion || ""}).`;
+          if (manual && typeof showToast === "function") showToast("BonusVault is up to date!");
+        } else if (manual && statusEl) {
+          statusEl.textContent = res.error || "Could not check for updates right now.";
+        }
+      })
+      .catch((err) => {
+        if (manual && statusEl) {
+          statusEl.textContent = "Could not check for updates: " + (err && err.message ? err.message : String(err));
+        }
+      });
+  }
+
+  function injectUpdatesSettings() {
+    if (activePage() !== "settings") return;
+    if (document.getElementById("bv-updates-card")) return;
+    const shell = document.querySelector(".bv-settings-shell");
+    if (!shell) return;
+    const anchor = document.getElementById("bv-notifier-card") || document.getElementById("bv-calendar-card") || shell.lastElementChild;
+    const card = document.createElement("div");
+    card.id = "bv-updates-card";
+    card.className = "bv-settings-card";
+    card.innerHTML = `
+      <div class="bv-settings-card-header">
+        <div class="bv-settings-card-icon">⬆️</div>
+        <div>
+          <h3>App Updates</h3>
+          <p class="bv-muted">BonusVault checks GitHub Releases on startup and installs updates in place.</p>
+        </div>
+      </div>
+      <div class="bv-settings-card-body">
+        <div class="bv-settings-inline" style="margin-top:0;gap:10px;">
+          <button type="button" class="btn btn-primary" id="bv-check-updates-btn">Check for Updates</button>
+          <span id="bv-updates-status" class="bv-settings-hint" style="margin:0;">Current version will appear after checking.</span>
+        </div>
+      </div>
+    `;
+    if (anchor) anchor.insertAdjacentElement("afterend", card);
+    else shell.appendChild(card);
+
+    const status = card.querySelector("#bv-updates-status");
+    card.querySelector("#bv-check-updates-btn").onclick = () => bvCheckForUpdate(true, status);
+  }
+
   function bvStartDesktopLiveSync() {
     if (window.__bvOfflineApp || window.__bvScriptable) return;
     bvLoadPlatformInfo();
     bvRunSyncPoll(false);
     bvMaybeShowOnboarding();
+    setTimeout(() => bvCheckForUpdate(false), 3500);
   }
 
   document.addEventListener("DOMContentLoaded", () => {

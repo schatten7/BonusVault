@@ -66,6 +66,8 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           projectPath: ./src-tauri
           tagName: ${{ github.ref_name }}
@@ -77,13 +79,16 @@ jobs:
             - **Windows (64-bit):** `.msi` or `-setup.exe`
             - **Linux (64-bit):** `.AppImage` or `.deb`
 
-            > **Note:** These v1 builds are unsigned.
+            > **Note:** These v1 builds are unsigned (OS code signing). In-app auto-updating is enabled starting with **v1.0.4** using Tauri's Ed25519 updater signature.
             > - **macOS:** After dragging **BonusVault.app** into **Applications**, open the **Terminal** app, paste the command below, and press **Return**:
             >   ```bash
             >   xattr -cr /Applications/BonusVault.app
             >   ```
             >   (Then open BonusVault normally from Applications or Spotlight. On newer macOS versions, right-click → Open no longer bypasses Gatekeeper.)
             > - **Windows:** Click **More info → Run anyway** on SmartScreen.
+
+            ## Help Wanted — Testing
+            I've primarily tested on **macOS + iCloud Drive / Apple Calendar**. If you try **Windows**, **Linux**, or non-Apple clouds (**Dropbox, OneDrive, Google Drive, Nextcloud, Syncthing**), please open an Issue or PR with what works or breaks!
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}

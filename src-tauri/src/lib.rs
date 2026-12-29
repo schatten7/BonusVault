@@ -28,6 +28,7 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, State, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_updater::UpdaterExt;
 use uuid::Uuid;
 
 #[derive(Clone)]
@@ -2093,6 +2094,62 @@ async fn bv_rpc(
         .map_err(|e| format!("RPC worker failed: {e}"))?
 }
 
+#[tauri::command]
+async fn bv_check_update(app: AppHandle) -> Result<Value, String> {
+    let current = app.package_info().version.to_string();
+    let updater = match app.updater() {
+        Ok(u) => u,
+        Err(e) => {
+            return Ok(json!({
+                "ok": false,
+                "available": false,
+                "currentVersion": current,
+                "error": format!("Updater unavailable: {e}"),
+            }))
+        }
+    };
+    match updater.check().await {
+        Ok(Some(update)) => Ok(json!({
+            "ok": true,
+            "available": true,
+            "currentVersion": update.current_version,
+            "version": update.version,
+            "notes": update.body.unwrap_or_default(),
+            "date": update.date.map(|d| d.to_string()).unwrap_or_default(),
+        })),
+        Ok(None) => Ok(json!({
+            "ok": true,
+            "available": false,
+            "currentVersion": current,
+        })),
+        Err(e) => Ok(json!({
+            "ok": false,
+            "available": false,
+            "currentVersion": current,
+            "error": format!("{e}"),
+        })),
+    }
+}
+
+#[tauri::command]
+async fn bv_install_update(app: AppHandle) -> Result<Value, String> {
+    let updater = app
+        .updater()
+        .map_err(|e| format!("Updater unavailable: {e}"))?;
+    let Some(update) = updater
+        .check()
+        .await
+        .map_err(|e| format!("Update check failed: {e}"))?
+    else {
+        return Ok(json!({ "ok": false, "message": "Already up to date." }));
+    };
+    update
+        .download_and_install(|_chunk, _total| {}, || {})
+        .await
+        .map_err(|e| format!("Update install failed: {e}"))?;
+    app.restart();
+}
+
 fn serve_bvimg_response(uri: &tauri::http::Uri) -> tauri::http::Response<Vec<u8>> {
     let path = uri.path();
     let parts: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
@@ -2131,9 +2188,15 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(state)
         .register_uri_scheme_protocol("bvimg", |_ctx, req| serve_bvimg_response(req.uri()))
-        .invoke_handler(tauri::generate_handler![bv_rpc])
+        .invoke_handler(tauri::generate_handler![
+            bv_rpc,
+            bv_check_update,
+            bv_install_update
+        ])
         .setup(move |app| {
             // Optional system tray icon (cross-platform background reminders)
             let show_item = MenuItem::with_id(app, "show", "Open BonusVault", true, None::<&str>)?;
