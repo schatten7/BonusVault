@@ -19,7 +19,7 @@ It reads **all of your profiles dynamically** from `BonusVault-profiles.json` (a
    - Optional: tap the **...** menu on `BonusVault-Launcher` → **Add to Home Screen** for a native app icon.
    - To send screenshots: select photo(s) in **Photos → Share → Scriptable → BonusVault Share**, pick a profile, and BonusVault on desktop will pull & thumbnail them automatically.
 
-### Native Apple Share Sheet Shortcut (Recommended for Sending Screenshots)
+### Native Apple Share Sheet Shortcut (Recommended for Sharing Screenshots from iOS Natively to BonusVault)
 
 The included **[BonusVault Share.shortcut](BonusVault%20Share.shortcut)** is **Apple-signed**, has **zero hardcoded profile names**, and works **even without Scriptable installed**.
 
