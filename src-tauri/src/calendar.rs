@@ -848,6 +848,10 @@ end tell"#
     let raw_listing = String::from_utf8_lossy(&read_out.stdout);
     let desired_by_uid: HashMap<&str, &CalendarEvent> =
         events.iter().map(|ev| (ev.uid.as_str(), ev)).collect();
+    let desired_fps: std::collections::HashSet<(String, String)> = events
+        .iter()
+        .map(|ev| (ev.title.trim().to_lowercase(), ev.date.clone()))
+        .collect();
 
     let mut result = SafeSyncResult {
         managed_count: events.len(),
@@ -926,7 +930,9 @@ end tell"#
                 deletes_by_cal.entry(cal_idx).or_default().push(apple_uid);
                 result.removed_managed += 1;
             }
-        } else if is_legacy_bv_title(&summary) {
+        } else if is_legacy_bv_title(&summary)
+            || desired_fps.contains(&(summary.trim().to_lowercase(), start_iso.clone()))
+        {
             deletes_by_cal.entry(cal_idx).or_default().push(apple_uid);
             result.removed_managed += 1;
         } else if !summary.trim().is_empty() && !start_iso.is_empty() {
