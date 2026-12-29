@@ -20,6 +20,7 @@ pub const MERGE_COLLECTIONS: &[&str] = &[
     "portalOffers",
     "portalOffersArchive",
     "inbox",
+    "customCalendarEvents",
 ];
 
 /// Record a deletion tombstone on a store collection so cross-device LWW sync
@@ -278,6 +279,7 @@ pub fn merge_stores_lww(local: &Value, remote: &Value) -> (Value, bool) {
         ("settings", "settingsUpdatedAt"),
         ("themeSettings", "themeUpdatedAt"),
         ("interventionColors", "colorsUpdatedAt"),
+        ("calendarEventNotes", "calendarEventNotesUpdatedAt"),
     ] {
         let l_ts = as_str(&loc, ts_key);
         let r_ts = as_str(&rem, ts_key);

@@ -5,7 +5,7 @@ A **local-first, privacy-respecting desktop app** for tracking bank account bonu
 - **Zero accounts, zero API keys, zero OAuth setup**
 - **Unlimited dynamic profiles** — all profiles and your active selection sync automatically
 - **Conflict-free cloud sync** — per-record Last-Write-Wins merging (`updatedAt` timestamps + deletion tombstones) across iCloud Drive, Dropbox, OneDrive, Google Drive, Nextcloud, or Syncthing
-- **Cross-platform calendar integration** — Apple Calendar on macOS, `.ics` export & one-click **Open in Calendar App** (Outlook, Thunderbird, Windows/GNOME Calendar), **Google Calendar Import**, and per-deadline **`+ Google Cal`** quick-add links
+- **Cross-platform calendar integration** — non-destructive 2-way sync preserving user-added events and notes across Apple Calendar (macOS), `.ics` import/export (Outlook, Thunderbird, Windows/GNOME Calendar), optional **CalDAV** (iCloud, Fastmail, Nextcloud), **Google Calendar Import**, and per-deadline **`+ Google Cal`** quick-add links
 - **Auto-saved 8-tab `.xlsx` workbook** per profile (opens in Excel, Numbers, Google Sheets, or LibreOffice)
 - **Screenshot Inbox** with cross-platform pure-Rust thumbnails, SHA-256 deduplication, and EXIF capture dates
 - **System tray background mode** with native OS deadline notifications and optional [`ntfy.sh`](https://ntfy.sh/) push alerts

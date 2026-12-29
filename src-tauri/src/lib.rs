@@ -1,5 +1,6 @@
 #![recursion_limit = "256"]
 
+pub mod caldav;
 pub mod calendar;
 pub mod logic;
 pub mod media;
@@ -86,12 +87,28 @@ fn save_and_sync(pid: &str, st: &mut Value, cfg: &AppConfig) -> Result<(), Strin
         (cname, if multi { Some(pname.clone()) } else { None })
     };
     let events = calendar::collect_events(st, profile_prefix.as_deref());
-    let _ = calendar::write_ics(&events, &store::profile_ics_file(pid), &cal_name);
+    let custom_events = st
+        .get("customCalendarEvents")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let user_notes = st
+        .get("calendarEventNotes")
+        .and_then(|v| v.as_object())
+        .cloned()
+        .unwrap_or_default();
+    let _ = calendar::write_ics_with_custom(
+        &events,
+        &custom_events,
+        &user_notes,
+        &store::profile_ics_file(pid),
+        &cal_name,
+    );
     if let Some(sync_root) = store::active_sync_root(cfg) {
         let sync_ics = sync_root
             .join("calendars")
             .join(format!("BonusVault - {}.ics", models::safe_cal_filename(&pname)));
-        let _ = calendar::write_ics(&events, &sync_ics, &cal_name);
+        let _ = calendar::write_ics_with_custom(&events, &custom_events, &user_notes, &sync_ics, &cal_name);
     }
     if let Err(e) = sync::push_to_sync_folder(cfg) {
         store::sync_log(&format!("sync push error: {e}"));
@@ -1441,13 +1458,14 @@ fn dispatch_rpc(
             }))
         }
 
-        // --- Calendar Integrations (macOS Apple Cal + .ics + Google Calendar Links) ---
+        // --- Calendar Integrations (macOS Apple Cal + .ics + Google Calendar Links + CalDAV) ---
         "bvGetCalendarInfo" => {
             let st = store::load_store(&pid);
             let meta = store::load_profiles_meta();
             let multi = meta.get("profiles").and_then(|v| v.as_array()).map(|a| a.len() > 1).unwrap_or(false);
             let pname = store::active_profile_name();
             let events = calendar::collect_events(&st, if multi { Some(pname.as_str()) } else { None });
+            let custom_count = st.get("customCalendarEvents").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0);
             let cal_name = store::active_calendar_name();
             let ics_path = store::profile_ics_file(&pid);
             Ok(json!({
@@ -1457,26 +1475,45 @@ fn dispatch_rpc(
                 "icsPath": ics_path.to_string_lossy().to_string(),
                 "googleImportUrl": calendar::GOOGLE_CALENDAR_IMPORT_URL,
                 "eventCount": events.len(),
+                "customEventCount": custom_count,
+                "caldavEnabled": cfg.caldav_enabled,
+                "caldavUrl": cfg.caldav_url,
+                "caldavUsername": cfg.caldav_username,
+                "hasCaldavPassword": !cfg.caldav_password.is_empty(),
                 "events": events
             }))
         }
         "bvSyncAppleCalendar" => {
-            let st = store::load_store(&pid);
+            let mut st = store::load_store(&pid);
             let meta = store::load_profiles_meta();
             let multi = meta.get("profiles").and_then(|v| v.as_array()).map(|a| a.len() > 1).unwrap_or(false);
             let pname = store::active_profile_name();
             let cal_name = store::active_calendar_name();
             let ics_path = store::profile_ics_file(&pid);
             let events = calendar::collect_events(&st, if multi { Some(pname.as_str()) } else { None });
-            let ics_str = calendar::write_ics(&events, &ics_path, &cal_name)?;
-            let count = calendar::sync_apple_calendar(&events, &cal_name)?;
+            let existing_notes = st.get("calendarEventNotes").and_then(|v| v.as_object()).cloned().unwrap_or_default();
+            let res = calendar::sync_apple_calendar_safe(&events, &cal_name, &existing_notes)?;
+            let captured_n = calendar::merge_captured_custom_events(&mut st, &res.custom_events);
+            let notes_n = calendar::merge_captured_user_notes(&mut st, &res.user_notes);
+            if captured_n > 0 || notes_n > 0 {
+                save_and_sync(&pid, &mut st, &cfg)?;
+            }
+            let custom_events = st.get("customCalendarEvents").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+            let user_notes = st.get("calendarEventNotes").and_then(|v| v.as_object()).cloned().unwrap_or_default();
+            let ics_str = calendar::write_ics_with_custom(&events, &custom_events, &user_notes, &ics_path, &cal_name)?;
             let ts = chrono::Local::now().format("%-I:%M %p").to_string();
+            let custom_note = if custom_events.is_empty() {
+                String::new()
+            } else {
+                format!(" ({} custom event(s) preserved & synced)", custom_events.len())
+            };
             Ok(json!({
                 "ok": true,
-                "count": count,
+                "count": res.managed_count,
+                "customCount": custom_events.len(),
                 "ics": ics_str,
                 "calendarName": cal_name,
-                "message": format!("Synced {count} event(s) to Apple Calendar '{cal_name}' at {ts}")
+                "message": format!("Synced {} event(s) to '{cal_name}' at {ts}{custom_note}", res.managed_count)
             }))
         }
         "bvExportCalendarICS" => {
@@ -1487,14 +1524,92 @@ fn dispatch_rpc(
             let cal_name = store::active_calendar_name();
             let ics_path = store::profile_ics_file(&pid);
             let events = calendar::collect_events(&st, if multi { Some(pname.as_str()) } else { None });
-            let ics_str = calendar::write_ics(&events, &ics_path, &cal_name)?;
+            let custom_events = st.get("customCalendarEvents").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+            let user_notes = st.get("calendarEventNotes").and_then(|v| v.as_object()).cloned().unwrap_or_default();
+            let ics_str = calendar::write_ics_with_custom(&events, &custom_events, &user_notes, &ics_path, &cal_name)?;
             calendar::reveal_in_file_manager(&ics_path);
+            let total = events.len() + custom_events.len();
             Ok(json!({
                 "ok": true,
-                "count": events.len(),
+                "count": total,
                 "ics": ics_str,
                 "calendarName": cal_name,
-                "message": format!("Exported {} event(s) to BonusVault.ics ({cal_name})", events.len())
+                "message": format!("Exported {total} event(s) ({} custom preserved) to BonusVault.ics ({cal_name})", custom_events.len())
+            }))
+        }
+        "bvImportCalendarICS" => {
+            let picked = app
+                .dialog()
+                .file()
+                .set_title("Import Calendar (.ics) to Preserve Custom Events")
+                .add_filter("Calendar", &["ics"])
+                .blocking_pick_file();
+            let Some(fp) = picked else {
+                return Ok(json!({ "ok": false, "cancelled": true, "message": "Import cancelled." }));
+            };
+            let path_str = fp.to_string();
+            let raw = fs::read_to_string(&path_str).map_err(|e| format!("Failed to read .ics: {e}"))?;
+            let parsed = calendar::parse_ics(&raw, "ics");
+            let mut st = store::load_store(&pid);
+            let added = calendar::merge_captured_custom_events(&mut st, &parsed.custom_events);
+            let notes_map: std::collections::BTreeMap<String, String> = parsed
+                .managed_notes
+                .into_iter()
+                .filter(|(_, n)| !n.trim().is_empty())
+                .collect();
+            let notes_added = calendar::merge_captured_user_notes(&mut st, &notes_map);
+            save_and_sync(&pid, &mut st, &cfg)?;
+            let total_custom = st.get("customCalendarEvents").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0);
+            Ok(json!({
+                "ok": true,
+                "added": added,
+                "notesUpdated": notes_added,
+                "customCount": total_custom,
+                "message": format!("Captured {added} custom event(s) and {notes_added} note update(s) ({total_custom} total custom preserved & synced).")
+            }))
+        }
+        "bvSaveCaldavSettings" => {
+            let patch = arg(args, 0).cloned().unwrap_or_else(|| json!({}));
+            let mut next = cfg.clone();
+            if let Some(b) = patch.get("enabled").and_then(|x| x.as_bool()) {
+                next.caldav_enabled = b;
+            }
+            if let Some(u) = patch.get("url").and_then(|x| x.as_str()) {
+                next.caldav_url = u.trim().to_string();
+            }
+            if let Some(un) = patch.get("username").and_then(|x| x.as_str()) {
+                next.caldav_username = un.trim().to_string();
+            }
+            if let Some(pw) = patch.get("password").and_then(|x| x.as_str()) {
+                if !pw.is_empty() {
+                    next.caldav_password = pw.to_string();
+                }
+            }
+            if as_bool(&patch, "clearPassword") {
+                next.caldav_password.clear();
+            }
+            store::save_config(&next)?;
+            Ok(json!({ "ok": true, "message": "CalDAV settings saved locally on this device." }))
+        }
+        "bvSyncCaldavNow" => {
+            let mut st = store::load_store(&pid);
+            let meta = store::load_profiles_meta();
+            let multi = meta.get("profiles").and_then(|v| v.as_array()).map(|a| a.len() > 1).unwrap_or(false);
+            let pname = store::active_profile_name();
+            let events = calendar::collect_events(&st, if multi { Some(pname.as_str()) } else { None });
+            let existing_notes = st.get("calendarEventNotes").and_then(|v| v.as_object()).cloned().unwrap_or_default();
+            let (res, captured, merged_notes) = caldav::sync_caldav(&cfg, &events, &existing_notes)?;
+            let added_c = calendar::merge_captured_custom_events(&mut st, &captured);
+            let notes_c = calendar::merge_captured_user_notes(&mut st, &merged_notes);
+            if added_c > 0 || notes_c > 0 {
+                save_and_sync(&pid, &mut st, &cfg)?;
+            }
+            Ok(json!({
+                "ok": true,
+                "message": format!(
+                    "CalDAV synced: {} added, {} updated, {} stale removed, {} custom event(s) preserved.",
+                    res.uploaded, res.updated, res.removed_managed, res.custom_captured
+                )
             }))
         }
         "bvOpenIcsInCalendarApp" => {
@@ -1505,11 +1620,13 @@ fn dispatch_rpc(
             let cal_name = store::active_calendar_name();
             let ics_path = store::profile_ics_file(&pid);
             let events = calendar::collect_events(&st, if multi { Some(pname.as_str()) } else { None });
-            calendar::write_ics(&events, &ics_path, &cal_name)?;
+            let custom_events = st.get("customCalendarEvents").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+            let user_notes = st.get("calendarEventNotes").and_then(|v| v.as_object()).cloned().unwrap_or_default();
+            calendar::write_ics_with_custom(&events, &custom_events, &user_notes, &ics_path, &cal_name)?;
             calendar::open_file_default(&ics_path)?;
             Ok(json!({
                 "ok": true,
-                "message": format!("Opened {} event(s) in your default calendar app.", events.len())
+                "message": format!("Opened {} event(s) ({} custom preserved) in your default calendar app.", events.len() + custom_events.len(), custom_events.len())
             }))
         }
         "bvOpenGoogleCalendarImport" => {
@@ -1520,13 +1637,15 @@ fn dispatch_rpc(
             let cal_name = store::active_calendar_name();
             let ics_path = store::profile_ics_file(&pid);
             let events = calendar::collect_events(&st, if multi { Some(pname.as_str()) } else { None });
-            calendar::write_ics(&events, &ics_path, &cal_name)?;
+            let custom_events = st.get("customCalendarEvents").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+            let user_notes = st.get("calendarEventNotes").and_then(|v| v.as_object()).cloned().unwrap_or_default();
+            calendar::write_ics_with_custom(&events, &custom_events, &user_notes, &ics_path, &cal_name)?;
             calendar::reveal_in_file_manager(&ics_path);
             calendar::open_url(calendar::GOOGLE_CALENDAR_IMPORT_URL)?;
             Ok(json!({
                 "ok": true,
                 "ics": ics_path.to_string_lossy().to_string(),
-                "message": "Opened Google Calendar Import and revealed BonusVault.ics — just drop the file into Import."
+                "message": "Opened Google Calendar Import and revealed BonusVault.ics (includes your preserved custom events)."
             }))
         }
 

@@ -158,6 +158,8 @@ pub fn default_store_value() -> Value {
         "portalOffersArchive": [],
         "inbox": [],
         "inbox_trash": [],
+        "customCalendarEvents": [],
+        "calendarEventNotes": {},
         "tombstones": {
             "accounts": {},
             "transactions": {},
@@ -167,7 +169,8 @@ pub fn default_store_value() -> Value {
             "incomeArchive": {},
             "portalOffers": {},
             "portalOffersArchive": {},
-            "inbox": {}
+            "inbox": {},
+            "customCalendarEvents": {}
         },
         "settings": {
             "upcomingDaysThreshold": 10,
@@ -314,6 +317,14 @@ pub struct AppConfig {
     pub notify_days_ahead: i64,
     pub ntfy_topic: String,
     pub legacy_prompt_dismissed: bool,
+    #[serde(default)]
+    pub caldav_enabled: bool,
+    #[serde(default)]
+    pub caldav_url: String,
+    #[serde(default)]
+    pub caldav_username: String,
+    #[serde(default)]
+    pub caldav_password: String,
 }
 
 impl Default for AppConfig {
@@ -326,6 +337,10 @@ impl Default for AppConfig {
             notify_days_ahead: 3,
             ntfy_topic: String::new(),
             legacy_prompt_dismissed: false,
+            caldav_enabled: false,
+            caldav_url: String::new(),
+            caldav_username: String::new(),
+            caldav_password: String::new(),
         }
     }
 }

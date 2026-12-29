@@ -2820,12 +2820,30 @@
           <button type="button" class="btn btn-primary" id="bv-cal-sync-btn" style="display:none;">Sync to Apple Calendar</button>
           <button type="button" class="btn btn-primary" id="bv-cal-open-btn">Open .ics in Calendar App</button>
           <button type="button" class="btn" id="bv-cal-gcal-import-btn">Import into Google Calendar</button>
-          <button type="button" class="btn" id="bv-cal-ics-btn">Export .ics File</button>
+          <button type="button" class="btn" id="bv-cal-ics-btn">Export .ics</button>
+          <button type="button" class="btn" id="bv-cal-import-ics-btn">Import .ics</button>
         </div>
         <p id="bv-cal-status" class="bv-settings-hint" role="status">
-          Calendar name: <strong id="bv-cal-name-hint">BonusVault</strong> — includes 1-day-before and 9:00 AM reminders on every deadline.
+          Calendar name: <strong id="bv-cal-name-hint">BonusVault</strong> — includes 1-day-before and 9:00 AM reminders. User-added events and notes are preserved and synced to your cloud folder.
         </p>
         <div id="bv-cal-gcal-events" style="margin-top:12px;"></div>
+        <details id="bv-cal-caldav-details" style="margin-top:10px;padding:10px 12px;border-radius:12px;background:var(--bv-raised,var(--surface,#1a1a1a));border:1px solid var(--bv-border,#333);">
+          <summary style="cursor:pointer;font-weight:600;font-size:13px;color:var(--text,#f0f0f0);">CalDAV 2-Way Sync (Optional — iCloud / Fastmail / Nextcloud)</summary>
+          <div style="margin-top:10px;display:flex;flex-direction:column;gap:8px;">
+            <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;cursor:pointer;">
+              <input type="checkbox" id="bv-caldav-enabled" /> Enable CalDAV 2-way sync (never overwrites user-added events)
+            </label>
+            <input id="bv-caldav-url" type="url" placeholder="https://caldav.icloud.com/... or Nextcloud/Fastmail calendar URL" />
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <input id="bv-caldav-user" type="text" placeholder="Username / Email" style="flex:1;min-width:160px;" />
+              <input id="bv-caldav-pass" type="password" placeholder="App-specific password (stored locally only)" style="flex:1;min-width:180px;" />
+            </div>
+            <div class="bv-settings-inline" style="margin-top:2px;gap:8px;">
+              <button type="button" class="btn btn-primary" id="bv-caldav-save">Save CalDAV</button>
+              <button type="button" class="btn" id="bv-caldav-sync">Sync CalDAV Now</button>
+            </div>
+          </div>
+        </details>
         <div id="bv-cal-macos-help" style="display:none;margin-top:12px;padding:12px 14px;border-radius:12px;background:var(--bv-raised,var(--surface,#1a1a1a));border:1px solid var(--bv-border,#333);font-size:12.5px;line-height:1.55;color:var(--muted,#aaa);">
           <div style="font-weight:700;color:var(--text,#f0f0f0);margin-bottom:6px;">One-time macOS iCloud Calendar setup</div>
           <ol style="margin:0;padding-left:18px;">
@@ -2848,6 +2866,17 @@
         if (!info) return;
         const hint = card.querySelector("#bv-cal-name-hint");
         if (hint && info.calendarName) hint.textContent = info.calendarName;
+        if (info.customEventCount > 0) {
+          status.textContent = `Calendar name: ${info.calendarName || "BonusVault"} — ${info.customEventCount} custom user event(s) preserved & synced.`;
+        }
+        const cdEn = card.querySelector("#bv-caldav-enabled");
+        const cdUrl = card.querySelector("#bv-caldav-url");
+        const cdUser = card.querySelector("#bv-caldav-user");
+        const cdPass = card.querySelector("#bv-caldav-pass");
+        if (cdEn) cdEn.checked = !!info.caldavEnabled;
+        if (cdUrl && info.caldavUrl) cdUrl.value = info.caldavUrl;
+        if (cdUser && info.caldavUsername) cdUser.value = info.caldavUsername;
+        if (cdPass && info.hasCaldavPassword) cdPass.placeholder = "Password saved locally (leave blank to keep)";
         if (info.appleCalendarSupported) {
           appleBtn.style.display = "";
           openBtn.classList.remove("btn-primary");
@@ -2916,6 +2945,50 @@
         status.textContent = "Export failed: " + (err.message || err);
       }).bvExportCalendarICS();
     };
+
+    const importIcsBtn = card.querySelector("#bv-cal-import-ics-btn");
+    if (importIcsBtn) {
+      importIcsBtn.onclick = () => {
+        google.script.run.withSuccessHandler((res) => {
+          if (res && res.message) status.textContent = res.message;
+          if (res && res.ok && typeof showToast === "function") showToast(res.message || "Imported .ics");
+        }).withFailureHandler((err) => {
+          status.textContent = "Import failed: " + (err.message || err);
+        }).bvImportCalendarICS();
+      };
+    }
+
+    const cdSaveBtn = card.querySelector("#bv-caldav-save");
+    const cdSyncBtn = card.querySelector("#bv-caldav-sync");
+    if (cdSaveBtn) {
+      cdSaveBtn.onclick = () => {
+        google.script.run.withSuccessHandler((res) => {
+          status.textContent = (res && res.message) || "CalDAV settings saved.";
+          if (typeof showToast === "function") showToast("CalDAV settings saved");
+        }).withFailureHandler((err) => {
+          status.textContent = "CalDAV save failed: " + (err.message || err);
+        }).bvSaveCaldavSettings({
+          enabled: !!card.querySelector("#bv-caldav-enabled").checked,
+          url: card.querySelector("#bv-caldav-url").value.trim(),
+          username: card.querySelector("#bv-caldav-user").value.trim(),
+          password: card.querySelector("#bv-caldav-pass").value,
+        });
+      };
+    }
+    if (cdSyncBtn) {
+      cdSyncBtn.onclick = () => {
+        cdSyncBtn.disabled = true;
+        status.textContent = "Syncing with CalDAV (preserving custom events)…";
+        google.script.run.withSuccessHandler((res) => {
+          cdSyncBtn.disabled = false;
+          status.textContent = (res && res.message) || "CalDAV synced.";
+          if (typeof showToast === "function") showToast("CalDAV synced");
+        }).withFailureHandler((err) => {
+          cdSyncBtn.disabled = false;
+          status.textContent = "CalDAV sync failed: " + (err.message || err);
+        }).bvSyncCaldavNow();
+      };
+    }
 
     connCard.insertAdjacentElement("afterend", card);
   }
