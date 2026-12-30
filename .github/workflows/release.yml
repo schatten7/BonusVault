@@ -74,6 +74,13 @@ jobs:
           releaseName: BonusVault ${{ github.ref_name }}
           includeUpdaterJson: true
           releaseBody: |
+            ## What's New in v1.0.5
+            - **First-run tutorial fixed & updated:** Shows automatically right after the Setup Wizard on fresh installs, and all 6 steps now reflect profiles, cloud sync folders, Excel (`.xlsx`), calendars, `BonusVault Share.shortcut`, and auto-updates.
+            - **Update preference control:** Choose **Automatic (Recommended)** or **Manual Only** on startup (with a confirmation explaining why automatic checks are recommended) and toggle anytime in **Settings → App Updates**.
+            - **Cleaned up legacy wording:** Replaced remaining "Google Sheets" / "Website Name" labels with local `.xlsx` / "App Name" wording.
+            - **Settings version badge:** Displays the current version number in the **Settings** header only.
+            - **Auto-updater live test:** First release designed to test in-app **v1.0.4 → v1.0.5** auto-updating!
+
             ## Downloads
             - **macOS (Apple Silicon / M1–M4):** `.dmg` (`aarch64`)
             - **macOS (Intel):** `.dmg` (`x64`)
@@ -89,7 +96,7 @@ jobs:
             > - **Windows:** Click **More info → Run anyway** on SmartScreen.
 
             ## Help Wanted — Testing
-            I've primarily tested on **macOS + iCloud Drive / Apple Calendar**. If you try **Windows**, **Linux**, or non-Apple clouds (**Dropbox, OneDrive, Google Drive, Nextcloud, Syncthing**), please open an Issue or PR with what works or breaks!
+            I've primarily tested on **macOS + iCloud Drive / Apple Calendar**. If you try **Windows**, **Linux**, non-Apple clouds (**Dropbox, OneDrive, Google Drive, Nextcloud, Syncthing**), or upgrading via the **in-app auto-updater**, please open an Issue or PR with what works or breaks!
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}

@@ -4432,6 +4432,97 @@
       });
   }
 
+  function bvConfirmManualUpdates(onConfirm, onCancel) {
+    window.bvConfirmModal(
+      "Are you sure you want Manual Updates?",
+      "If you disable automatic update checks, BonusVault will NOT alert you about:\n\n" +
+        "• Bug fixes and crash fixes\n" +
+        "• Security fixes\n" +
+        "• macOS, Windows, Linux, and cloud sync compatibility fixes\n\n" +
+        "Even with automatic checks ON, BonusVault never installs anything silently — it always asks before downloading and restarting.\n\n" +
+        "Switch to manual-only update checks anyway?",
+      onConfirm,
+      onCancel,
+      { okLabel: "Use Manual Only", cancelLabel: "Keep Automatic (Recommended)" }
+    );
+  }
+
+  function bvSaveUpdateMode(mode, onDone) {
+    google.script.run
+      .withSuccessHandler((res) => { if (typeof onDone === "function") onDone(res); })
+      .withFailureHandler((e) => {
+        if (typeof showToast === "function") showToast("Could not save update preference: " + (e.message || e));
+      })
+      .bvSetUpdateSettings(mode);
+  }
+
+  function bvShowUpdatePrefModal(currentVersion) {
+    const existing = document.getElementById("bv-update-pref-modal");
+    if (existing) existing.remove();
+    const wrap = document.createElement("div");
+    wrap.id = "bv-update-pref-modal";
+    wrap.className = "bv-note-modal-backdrop";
+    wrap.style.zIndex = "100000";
+    wrap.innerHTML = `
+      <div class="bv-note-modal-card" role="dialog" aria-modal="true" aria-label="Choose Update Mode" style="max-width:480px;">
+        <div class="bv-note-modal-head">
+          <h3>App Update Preference</h3>
+        </div>
+        <div class="bv-note-modal-body" style="display:flex;flex-direction:column;gap:10px;white-space:normal;font-size:13.5px;line-height:1.5;color:var(--text,#f0f0f0);">
+          <p style="margin:0;">How would you like BonusVault${currentVersion ? ` (v${esc(currentVersion)})` : ""} to handle updates?</p>
+          <div style="padding:10px 12px;border-radius:10px;background:var(--bv-raised,#1a1a1a);border:1px solid var(--bv-border,#333);font-size:12.5px;color:var(--muted,#bbb);">
+            <strong style="color:var(--text,#f0f0f0);">Automatic Checks (Recommended):</strong> Quietly checks GitHub Releases on startup so you don't miss bug, sync, or security fixes. Always asks before installing.
+          </div>
+          <div style="font-size:12px;color:var(--muted,#999);">You can change this anytime in <strong>Settings → App Updates</strong>.</div>
+        </div>
+        <div class="bv-note-modal-foot">
+          <button type="button" class="btn" id="bv-upref-manual">Manual Only</button>
+          <button type="button" class="btn btn-primary" id="bv-upref-auto">Automatic (Recommended)</button>
+        </div>
+      </div>
+    `;
+    const close = () => wrap.remove();
+    wrap.querySelector("#bv-upref-auto").onclick = () => {
+      bvSaveUpdateMode("auto", () => {
+        close();
+        if (typeof showToast === "function") showToast("Automatic update checks enabled");
+        setTimeout(() => bvCheckForUpdate(false), 1500);
+      });
+    };
+    wrap.querySelector("#bv-upref-manual").onclick = () => {
+      close();
+      bvConfirmManualUpdates(
+        () => {
+          bvSaveUpdateMode("manual", () => {
+            if (typeof showToast === "function") showToast("Manual-only updates saved");
+          });
+        },
+        () => bvShowUpdatePrefModal(currentVersion)
+      );
+    };
+    document.body.appendChild(wrap);
+  }
+
+  function bvMaybeCheckOrAskUpdates() {
+    if (window.__bvOfflineApp || window.__bvScriptable) return;
+    if (!window.google || !google.script || !google.script.run || !google.script.run.bvGetUpdateSettings) return;
+    // Let the first-run Setup Wizard finish first, then ask regardless of tutorial state.
+    if (document.getElementById("bv-onboarding-modal")) {
+      setTimeout(bvMaybeCheckOrAskUpdates, 1500);
+      return;
+    }
+    google.script.run
+      .withSuccessHandler((s) => {
+        if (!s) return;
+        if (!s.hasChosen) {
+          bvShowUpdatePrefModal(s.currentVersion || "");
+        } else if (s.mode === "auto") {
+          setTimeout(() => bvCheckForUpdate(false), 1500);
+        }
+      })
+      .bvGetUpdateSettings();
+  }
+
   function injectUpdatesSettings() {
     if (activePage() !== "settings") return;
     if (document.getElementById("bv-updates-card")) return;
@@ -4446,20 +4537,69 @@
         <div class="bv-settings-card-icon">⬆️</div>
         <div>
           <h3>App Updates</h3>
-          <p class="bv-muted">BonusVault checks GitHub Releases on startup and installs updates in place.</p>
+          <p class="bv-muted">Choose automatic startup checks or manual-only checking via GitHub Releases.</p>
         </div>
       </div>
       <div class="bv-settings-card-body">
-        <div class="bv-settings-inline" style="margin-top:0;gap:10px;">
-          <button type="button" class="btn btn-primary" id="bv-check-updates-btn">Check for Updates</button>
-          <span id="bv-updates-status" class="bv-settings-hint" style="margin:0;">Current version will appear after checking.</span>
+        <div style="display:flex;flex-direction:column;gap:12px;">
+          <label class="bv-settings-check">
+            <input type="checkbox" id="bv-updates-auto-toggle" /><span>Automatically check for updates on startup (always asks before installing)</span>
+          </label>
+          <div class="bv-settings-inline" style="margin-top:0;gap:10px;">
+            <button type="button" class="btn btn-primary" id="bv-check-updates-btn">Check for Updates</button>
+            <span id="bv-updates-status" class="bv-settings-hint" style="margin:0;">Loading update settings…</span>
+          </div>
         </div>
       </div>
     `;
     if (anchor) anchor.insertAdjacentElement("afterend", card);
     else shell.appendChild(card);
 
+    const toggle = card.querySelector("#bv-updates-auto-toggle");
     const status = card.querySelector("#bv-updates-status");
+    const refreshStatus = (s) => {
+      if (!s) return;
+      const isAuto = s.mode !== "manual";
+      toggle.checked = isAuto;
+      const ver = s.currentVersion || "";
+      status.textContent = `Current version: v${ver} · Mode: ${isAuto ? "Automatic checks" : "Manual only"}`;
+      // Also display a subtle version pill in the Settings header (Settings page only).
+      if (ver && activePage() === "settings") {
+        const hdr = document.querySelector("#content .header");
+        if (hdr) {
+          let badge = hdr.querySelector("#bv-settings-version-badge");
+          if (!badge) {
+            badge = document.createElement("span");
+            badge.id = "bv-settings-version-badge";
+            badge.style.cssText = "font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;background:var(--bv-raised,var(--surface,#1a1a1a));border:1px solid var(--bv-border,#333);color:var(--muted,#aaa);font-variant-numeric:tabular-nums;";
+            hdr.appendChild(badge);
+          }
+          badge.textContent = `v${ver}`;
+        }
+      }
+    };
+    google.script.run.withSuccessHandler(refreshStatus).bvGetUpdateSettings();
+
+    toggle.onchange = () => {
+      if (toggle.checked) {
+        bvSaveUpdateMode("auto", (res) => {
+          google.script.run.withSuccessHandler(refreshStatus).bvGetUpdateSettings();
+          if (typeof showToast === "function") showToast("Automatic update checks enabled");
+        });
+      } else {
+        bvConfirmManualUpdates(
+          () => {
+            bvSaveUpdateMode("manual", () => {
+              google.script.run.withSuccessHandler(refreshStatus).bvGetUpdateSettings();
+              if (typeof showToast === "function") showToast("Manual-only updates saved");
+            });
+          },
+          () => {
+            toggle.checked = true;
+          }
+        );
+      }
+    };
     card.querySelector("#bv-check-updates-btn").onclick = () => bvCheckForUpdate(true, status);
   }
 
@@ -4468,7 +4608,7 @@
     bvLoadPlatformInfo();
     bvRunSyncPoll(false);
     bvMaybeShowOnboarding();
-    setTimeout(() => bvCheckForUpdate(false), 3500);
+    setTimeout(bvMaybeCheckOrAskUpdates, 1200);
   }
 
   document.addEventListener("DOMContentLoaded", () => {

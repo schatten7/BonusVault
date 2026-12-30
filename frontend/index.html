@@ -1258,10 +1258,10 @@ function renderReeligibility(c) {
           <option value="all">All Accounts</option><option value="active">Active Only</option><option value="inactive">Inactive Only</option><option value="reEligible">Re-eligibility Enabled</option></select></div>
         <div><label>Sort by</label><select id="reeligibility-sort" style="min-width:195px;margin:0" onchange="renderReeligibility(document.getElementById('content'))">
           <option value="openedNewest">Opened (Newest)</option><option value="openedOldest">Opened (Oldest)</option><option value="eligible">Re-eligible Date</option><option value="planned">Planned Close</option><option value="actual">Actual Close</option><option value="name">Account Name</option></select></div>
-        <button class="btn btn-primary" onclick="publishAccountHistory()">Sync website → Sheet</button>
-        <button class="btn" style="background:#333;color:white" onclick="pullAccountHistory()">Refresh from Google Sheets</button>
+        <button class="btn btn-primary" onclick="publishAccountHistory()">Export Local CSVs</button>
+        <button class="btn" style="background:#333;color:white" onclick="pullAccountHistory()">Refresh Local View</button>
       </div>
-      <p id="history-sync-status" style="margin-top:12px;color:var(--muted);font-size:13px">Website account edits sync to the matching Sheet row. Refresh from Google Sheets imports sheet edits by Account ID.</p>
+      <p id="history-sync-status" style="margin-top:12px;color:var(--muted);font-size:13px">Account History edits stay synced locally and in your auto-saved Excel workbook (.xlsx).</p>
     </div>
     <div class="card" style="overflow-x:auto"><table style="min-width:1120px"><thead><tr>
       <th>Account</th><th>Status</th><th>Opened</th><th>Planned Close</th><th>Actual Close</th>
@@ -1522,8 +1522,8 @@ function bvSaveWebsiteNameFromSettings() {
     button.disabled=false;
     bvApplyWebsiteName(result.name);
     field.value=result.name;
-    if(message)message.textContent='Saved. Your browser tab and website now use this name.';
-    showToast('Website name updated');
+    if(message)message.textContent='Saved. The sidebar and window title now use this name.';
+    showToast('App name updated');
   }).withFailureHandler(err=>{
     button.disabled=false;
     if(message)message.textContent='Could not save: '+(err.message||String(err));
@@ -1542,14 +1542,14 @@ function bvSaveWebsiteNameFromSettings() {
           <div class="bv-settings-shell settings-page">
             <div class="bv-settings-intro"><h2 id="bv-settings-personalize-heading">Make ${bvEsc(bvWebsiteName)} yours</h2><p class="bv-muted">Connections, appearance, reminders and backups—all in one place.</p></div>
             <div class="bv-settings-card bv-settings-name">
-              <div class="bv-settings-card-header"><div class="bv-settings-card-icon">✎</div><div><h3>Website Name</h3><p class="bv-muted">Personalize the app name shown in the sidebar, browser tab and guided editors.</p></div></div>
+              <div class="bv-settings-card-header"><div class="bv-settings-card-icon">✎</div><div><h3>App Name</h3><p class="bv-muted">Personalize the app name shown in the sidebar, window title, and guided editors.</p></div></div>
               <div class="bv-settings-card-body"><label for="bv-website-name">Display name</label>
               <div class="bv-settings-url-row"><input id="bv-website-name" type="text" maxlength="45" value="${bvEsc(bvWebsiteName)}" placeholder="e.g., My BonusVault" autocomplete="off" onkeydown="if(event.key==='Enter'){event.preventDefault();bvSaveWebsiteNameFromSettings();}"><button id="bv-save-name" class="btn btn-primary" type="button" onclick="bvSaveWebsiteNameFromSettings()">Save name</button></div>
               <p id="bv-name-message" class="bv-settings-hint" role="status">Only the display name changes. Your data and spreadsheet stay the same.</p></div>
             </div>
             <div class="bv-settings-card bv-settings-connection">
-              <div class="bv-settings-card-header"><div class="bv-settings-card-icon">▦</div><div><h3>Google Sheets Connection</h3><p class="bv-muted">Choose where Account History, Portal Offers and Income Events sync.</p></div></div>
-              <div class="bv-settings-card-body"><label for="bv-sheet-url">Google Sheets URL</label>
+              <div class="bv-settings-card-header"><div class="bv-settings-card-icon">▦</div><div><h3>Excel Workbook (.xlsx, Auto-Saved)</h3><p class="bv-muted">One workbook per profile containing all 8 tabs (Accounts, Income, Archive, Offers, Transactions, Transfers, Plans).</p></div></div>
+              <div class="bv-settings-card-body"><label for="bv-sheet-url">Workbook folder path (defaults to your sync folder)</label>
               <div class="bv-settings-url-row"><input id="bv-sheet-url" type="text" placeholder="~/Library/Mobile Documents/com~apple~CloudDocs/BonusVault/sheets/..." autocomplete="off"><button class="btn btn-primary" type="button" onclick="bvSaveSpreadsheetConnection()">Save folder</button></div>
               <div class="bv-settings-inline"><button class="btn" id="bv-new-sheet-button" type="button" onclick="bvCreateNewSheet()">Create new ${bvEsc(bvWebsiteName)} sheet</button><p id="bv-sheet-message" class="bv-muted" role="status">Checking connection…</p></div>
               <p class="bv-settings-hint">Switching spreadsheets does not copy data from the previous one.</p></div>
@@ -1562,7 +1562,7 @@ function bvSaveWebsiteNameFromSettings() {
 // ==================== THEME SECTION ====================
 html += `<h3>Appearance</h3>`;
 html += `<p class="bv-muted">Choose a background theme. Your accent color and Rainbow settings remain separate.</p>`;
-html += `<div class="bv-appearance-choices" role="radiogroup" aria-label="Website appearance">`;
+html += `<div class="bv-appearance-choices" role="radiogroup" aria-label="App appearance">`;
 [['dark','Dark','#151515'],['light','Light','#f5f6f7'],['brown','Brown','#493426']].forEach(([id,name,swatch])=>{
   html += `<label class="bv-appearance-choice"><input type="radio" name="bv-appearance" value="${id}" ${((theme.appearance||'dark')===id)?'checked':''} onchange="bvSetAppearance(this.value)"><span class="bv-appearance-swatch" style="background:${swatch}"></span>${name}</label>`;
 });
@@ -3603,7 +3603,7 @@ function renderTaxes(c){
      </div>
      <span id="bv-income-message" style="font-size:12px;color:var(--muted)">Loading...</span>
    </div>
-   <details style="margin-top:10px;color:var(--muted);font-size:12px"><summary style="cursor:pointer">How income tracking and syncing work</summary><p style="padding-top:9px;line-height:1.6">Each row represents one income event. Google Sheets is the source of truth; use Refresh after sheet edits. Expected income is excluded from counted income. “Origin unknown” means an older entry predates origin tracking. Similar records are flagged, never automatically merged. Bank accounts and portal offers without a linked income event can be reviewed without automatically creating income.</p></details>
+   <details style="margin-top:10px;color:var(--muted);font-size:12px"><summary style="cursor:pointer">How income tracking and syncing work</summary><p style="padding-top:9px;line-height:1.6">Each row represents one income event saved locally in BonusVault and mirrored to your auto-saved Excel workbook (.xlsx). Expected income is excluded from counted income. “Origin unknown” means an older entry predates origin tracking. Similar records are flagged, never automatically merged. Bank accounts and portal offers without a linked income event can be reviewed without automatically creating income.</p></details>
  </div>
  <div class="card" id="bv-income-focus-banner" style="display:none;margin-bottom:12px;padding:12px 18px"><div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap"><span id="bv-income-focus-label"></span><button class="btn" style="padding:7px 12px" onclick="bvIncomeClearFocus()">Show All Income Events</button></div></div>
  <div class="card" style="margin-bottom:12px;padding:15px 18px">
@@ -3942,12 +3942,12 @@ function bvgSyncPortal(){
     
 // === First-run guided walkthrough (no sample data is stored automatically) ===
 const BV_TOUR_STEPS = [
- {title:'Welcome to BonusVault',body:'Track bank account bonuses and cashback portal offers in one place. Simple Mode shows the most useful pages; Advanced Mode adds planning, transfers, fees and account history.',demo:'Dashboard → Accounts → Taxes → Settings'},
- {title:'Create a bank account',body:'Open Accounts and choose New Bank Account. The guided editor first asks which requirements apply. You only fill in the sections relevant to your offer.',demo:'Example: “Example Bank” · Checking · Opened Nov 19, 2026 · Expected bonus $300'},
- {title:'Track requirements and dates',body:'Select direct deposit, fake DD, monthly maintenance, minimum balance, or a planned closing date only when needed. Then set your bonus received or expected date.',demo:'Example: $500 direct deposit by Dec 19 · No monthly maintenance fee · Expected bonus Jan 2027'},
- {title:'Add the income event separately',body:'Under Taxes, create a separate event for each bank bonus, portal payment, or referral. Choose its status and tax form. Expected amounts are not counted as received taxable income.',demo:'Example: Bank bonus · $300 · Expected Jan 2027 · Tax form Unknown'},
- {title:'Portal offers and upcoming actions',body:'Add portal offers under Accounts, and link each offer to the real bank account when applicable. The dashboard lists upcoming fee, deposit and closing actions. Open a listed action to manage it.',demo:'Example: Swagbucks → Chime · $180 portal reward · Expected'},
- {title:'Connect Google Sheets and finish',body:'In Settings, connect your own BonusVault spreadsheet. Website edits sync to Sheets, and you can refresh to pick up spreadsheet edits. Back up your data before importing or changing spreadsheets.',demo:'You can replay this tutorial anytime in Settings. The example above has not been saved.'}
+ {title:'Welcome to BonusVault',body:'Track bank account bonuses, requirements, portal offers, screenshots, and taxes in one private, local-first app. Simple Mode shows the essentials; Advanced Mode adds planning, transfers, fees, and account history.',demo:'Dashboard → Accounts → Taxes → Settings'},
+ {title:'Profiles & Cloud Sync',body:'Create unlimited profiles (Personal, Partner, Business) from the sidebar. BonusVault syncs automatically through your chosen folder (iCloud Drive, Dropbox, OneDrive, Google Drive, Nextcloud, or Syncthing) and auto-saves an 8-tab Excel workbook (.xlsx) per profile.',demo:'Tip: Picking the root of iCloud Drive or Dropbox automatically uses a tidy BonusVault/ subfolder.'},
+ {title:'Create a bank account',body:'Open Accounts and choose New Bank Account. The guided editor first asks which requirements apply so you only fill in the sections relevant to your offer.',demo:'Example: “Example Bank” · Checking · Opened Nov 19, 2026 · Expected bonus $300'},
+ {title:'Track requirements, dates & calendars',body:'Set direct deposit, fake DD, monthly fees, minimum balance, or planned closing dates only when needed. Sync deadlines to Apple Calendar (macOS), CalDAV, .ics files, or + Google Cal links — your own calendar events and notes stay preserved.',demo:'Example: $500 direct deposit by Dec 19 · No monthly fee · Expected bonus Jan 2027'},
+ {title:'Portal offers & screenshot Inbox',body:'Add portal offers under Accounts and link them to real bank accounts when applicable. Send bonus screenshots from iPhone/iPad using the included BonusVault Share.shortcut (or optional Scriptable app) — they appear in Media & Inbox automatically.',demo:'Tip: Right-click or tap ⋯ on any compact table row to View Details, Edit, or Delete.'},
+ {title:'Taxes, backups & updates',body:'Under Taxes, log each bonus, portal payout, or referral separately (expected amounts are excluded from counted income). BonusVault checks GitHub Releases for updates automatically, and you can back up, restore, or replay this tour anytime in Settings.',demo:'You can replay this tutorial anytime in Settings → Getting Started. No example data has been saved.'}
 ];
 let bvTourIndex = 0;
 function bvTourRender(){
@@ -3970,8 +3970,12 @@ function bvTourMove(direction){
  bvTourIndex=Math.max(0,Math.min(BV_TOUR_STEPS.length-1,bvTourIndex+direction));bvTourRender();
 }
 function bvMaybeShowTutorial(){
+ if(document.getElementById('bv-onboarding-modal'))return;
  google.script.run.withSuccessHandler(data=>{
-   if(!data.completed)bvStartTutorial(false);
+   if(!data||data.completed)return;
+   if(data.onboardingCompleted===false)return;
+   if(document.getElementById('bv-onboarding-modal'))return;
+   bvStartTutorial(false);
  }).withFailureHandler(()=>{
    try{if(localStorage.getItem('bvTutorialCompleted')!=='true')bvStartTutorial(false);}catch(e){bvStartTutorial(false);}
  }).bvGetTutorialState();

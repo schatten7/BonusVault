@@ -325,6 +325,9 @@ pub struct AppConfig {
     pub caldav_username: String,
     #[serde(default)]
     pub caldav_password: String,
+    /// None = not asked yet; Some("auto") = check on startup; Some("manual") = manual only
+    #[serde(default)]
+    pub auto_update_mode: Option<String>,
 }
 
 impl Default for AppConfig {
@@ -341,6 +344,7 @@ impl Default for AppConfig {
             caldav_url: String::new(),
             caldav_username: String::new(),
             caldav_password: String::new(),
+            auto_update_mode: None,
         }
     }
 }

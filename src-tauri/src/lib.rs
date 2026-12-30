@@ -816,7 +816,31 @@ fn dispatch_rpc(
         }
         "bvGetTutorialState" => {
             let st = store::load_store(&pid);
-            Ok(json!({ "completed": st["settings"].get("bvTutorialCompleted").and_then(|x| x.as_bool()).unwrap_or(true) }))
+            let completed = st["settings"]
+                .get("bvTutorialCompleted")
+                .and_then(|x| x.as_bool())
+                .unwrap_or(false);
+            Ok(json!({
+                "completed": completed,
+                "onboardingCompleted": cfg.onboarding_completed,
+            }))
+        }
+        "bvGetUpdateSettings" => Ok(json!({
+            "mode": cfg.auto_update_mode.clone().unwrap_or_default(),
+            "hasChosen": cfg.auto_update_mode.is_some(),
+            "currentVersion": app.package_info().version.to_string(),
+        })),
+        "bvSetUpdateSettings" => {
+            let mode = arg_str(args, 0).trim().to_lowercase();
+            let normalized = if mode == "manual" { "manual" } else { "auto" };
+            let mut next_cfg = cfg.clone();
+            next_cfg.auto_update_mode = Some(normalized.to_string());
+            store::save_config(&next_cfg)?;
+            Ok(json!({
+                "ok": true,
+                "mode": normalized,
+                "hasChosen": true,
+            }))
         }
         "bvSetTutorialCompleted" => {
             let done = arg(args, 0).and_then(|x| x.as_bool()).unwrap_or(true);
