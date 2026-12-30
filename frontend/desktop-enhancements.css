@@ -246,8 +246,7 @@ tbody tr td:last-child {
   white-space: nowrap;
 }
 
-tbody tr:hover {
-  background: var(--bv-raised) !important;
+#content tbody tr:hover {
   outline: none !important;
 }
 
@@ -773,10 +772,12 @@ tr.bv-dt-detail-row td {
 .bv-intervention-row {
   border-radius: 10px !important;
   padding: 12px 12px !important;
-  transition: background 0.14s ease !important;
+  border: 1px solid transparent !important;
+  transition: border-color 0.2s ease, transform 0.12s ease !important;
 }
-.bv-intervention-row:hover {
-  background: rgba(255, 255, 255, 0.045) !important;
+.bv-intervention-row > * {
+  position: relative;
+  z-index: 1;
 }
 .bv-iv-right {
   display: flex;
@@ -1353,6 +1354,83 @@ tr.bv-dt-detail-row td {
 @keyframes bvCardPop { from { opacity: 0; } to { opacity: 1; } }
 @keyframes bvModalBackdrop { from { opacity: 0; } to { opacity: 1; } }
 @keyframes bvModalSpring { from { opacity: 0; transform: translateY(12px) scale(0.96); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes bvModalBackdropOut { from { opacity: 1; } to { opacity: 0; } }
+@keyframes bvModalSpringOut { from { opacity: 1; transform: translateY(0) scale(1); } to { opacity: 0; transform: translateY(12px) scale(0.96); } }
+.bv-modal-closing {
+  animation: bvModalBackdropOut 0.2s cubic-bezier(0.32, 0, 0.67, 0) forwards !important;
+  pointer-events: none !important;
+}
+.bv-modal-closing .modal-content,
+.bv-modal-closing .bv-note-modal-card,
+.bv-modal-closing .bv-cmdk-panel,
+.bv-modal-closing .bv-tour-panel,
+.bv-modal-closing .bv-settings-overlay-card {
+  animation: bvModalSpringOut 0.2s cubic-bezier(0.32, 0, 0.67, 0) forwards !important;
+}
+
+/* Floating frosted-glass Settings popup (opened via solo Right Shift over any page/editor) */
+#bv-settings-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 95000;
+  background: rgba(0, 0, 0, 0.56);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px;
+  animation: bvModalBackdrop 0.22s var(--bv-ease-out) both;
+}
+.bv-settings-overlay-card {
+  position: relative;
+  width: min(980px, 100%);
+  max-height: calc(100vh - 56px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable both-edges;
+  background: var(--bg);
+  border: 1px solid var(--bv-border);
+  border-radius: 18px;
+  padding: 26px 28px 30px;
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.58);
+  animation: bvModalSpring 0.3s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.bv-settings-overlay-close {
+  position: fixed;
+  top: 22px;
+  right: 22px;
+  z-index: 95002;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  border: 1px solid var(--bv-border);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: var(--text);
+  font-size: 21px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+#bv-settings-overlay-body {
+  width: 100%;
+  margin: 0 auto;
+}
+#bv-settings-overlay-body > .header {
+  padding-right: 0;
+}
+.bv-settings-overlay-close:hover {
+  background: var(--bv-raised);
+  border-color: var(--bv-border-hover, var(--accent));
+}
+.bv-settings-overlay-close:active {
+  transform: scale(0.92);
+}
 @keyframes bvDetailReveal { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes bvToastSlide { from { opacity: 0; transform: translateY(14px) scale(0.96); } to { opacity: 1; transform: translateY(0) scale(1); } }
 
@@ -1420,26 +1498,34 @@ tr.bv-dt-detail-row td {
   color: #0a0a0a !important;
 }
 
-/* 3. Cursor-tracking subtle border spotlight on cards */
-.account-card, .bv-full-card, .bv-tax-year-card, #bv-dash-pending-card, #bv-dash-received-card {
+/* 3. Cursor-tracking subtle border spotlight on cards & status-matched rows */
+.bv-status-received, [data-bv-status="received"] { --bv-glow: #22c55e; }
+.bv-status-expected, [data-bv-status="expected"] { --bv-glow: #f59e0b; }
+.bv-status-missed, [data-bv-status="missed"] { --bv-glow: #ef4444; }
+.bv-status-unknown, [data-bv-status="unknown"] { --bv-glow: #94a3b8; }
+#upcoming-interventions-card .bv-intervention-row[data-bv-urgency="overdue"] { --bv-glow: #ef4444; }
+#upcoming-interventions-card .bv-intervention-row[data-bv-urgency="soon"] { --bv-glow: #f59e0b; }
+
+.account-card, .bv-full-card, .bv-tax-year-card, #bv-dash-pending-card, #bv-dash-received-card, #upcoming-interventions-card .bv-intervention-row {
   position: relative;
   overflow: hidden;
 }
-.account-card::before, .bv-full-card::before, .bv-tax-year-card::before, #bv-dash-pending-card::before, #bv-dash-received-card::before {
+.account-card::before, .bv-full-card::before, .bv-tax-year-card::before, #bv-dash-pending-card::before, #bv-dash-received-card::before, #upcoming-interventions-card .bv-intervention-row::before {
   content: "";
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  background: radial-gradient(280px circle at var(--mx, -400px) var(--my, -400px), color-mix(in srgb, var(--accent) 14%, transparent), transparent 65%);
+  background: radial-gradient(300px circle at var(--mx, -400px) var(--my, -400px), color-mix(in srgb, var(--bv-glow, var(--accent)) 18%, transparent), transparent 66%);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.3s ease;
+  transition: opacity 0.28s ease;
 }
 :root:not([data-bv-fx-accounts="off"]) .account-card:hover::before,
 :root:not([data-bv-fx-taxes="off"]) .bv-full-card:hover::before,
 :root:not([data-bv-fx-taxes="off"]) .bv-tax-year-card:hover::before,
 :root:not([data-bv-fx-pending="off"]) #bv-dash-pending-card:hover::before,
-:root:not([data-bv-fx-received="off"]) #bv-dash-received-card:hover::before {
+:root:not([data-bv-fx-received="off"]) #bv-dash-received-card:hover::before,
+:root:not([data-bv-fx-interventions="off"]) #upcoming-interventions-card .bv-intervention-row:hover::before {
   opacity: 1;
 }
 :root[data-bv-fx-accounts="off"] .account-card:hover {
@@ -1453,36 +1539,114 @@ tr.bv-dt-detail-row td {
 :root:not([data-bv-fx-pending="off"]) #bv-dash-pending-card:hover,
 :root:not([data-bv-fx-received="off"]) #bv-dash-received-card:hover {
   transform: translateY(-3px);
-  border-color: color-mix(in srgb, var(--accent) 40%, var(--bv-border));
+  border-color: color-mix(in srgb, var(--accent) 44%, var(--bv-border));
+  box-shadow: 0 10px 28px -12px color-mix(in srgb, var(--accent) 32%, transparent);
+}
+:root:not([data-bv-fx-taxes="off"]) .bv-full-card {
+  transition: transform 0.26s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.22s ease, box-shadow 0.28s ease;
 }
 :root:not([data-bv-fx-taxes="off"]) .bv-full-card:hover {
   transform: translateY(-2px);
-  border-color: color-mix(in srgb, var(--accent) 38%, var(--bv-border));
+  border-color: color-mix(in srgb, var(--bv-glow, var(--accent)) 55%, var(--bv-border)) !important;
+  box-shadow: 0 10px 26px -14px color-mix(in srgb, var(--bv-glow, var(--accent)) 45%, transparent);
 }
-/* List-row hover spotlight (keeps existing tax/status text colors untouched) */
-:root:not([data-bv-fx-interventions="off"]) #upcoming-interventions-card .intervention-item:hover {
-  background-image: radial-gradient(280px circle at var(--mx, 50%) var(--my, 50%), color-mix(in srgb, var(--accent) 14%, transparent), transparent 70%);
-  transform: translateX(3px);
-  transition: transform 0.18s ease, background-image 0.2s ease;
+:root:not([data-bv-fx-interventions="off"]) #upcoming-interventions-card .bv-intervention-row {
+  transition: border-color 0.22s ease, transform 0.12s ease;
 }
-:root:not([data-bv-fx-transactions="off"]) #content[data-bv-page="transactions"] table tbody tr:not(.bv-dt-detail-row):hover td,
-:root:not([data-bv-fx-fees="off"]) #content[data-bv-page="fees"] table tbody tr:not(.bv-dt-detail-row):hover td,
-:root:not([data-bv-fx-transfers="off"]) #content[data-bv-page="transfers"] table tbody tr:not(.bv-dt-detail-row):hover td,
-:root:not([data-bv-fx-expected="off"]) #content[data-bv-page="expected-bonuses"] table tbody tr:not(.bv-dt-detail-row):hover td,
-:root:not([data-bv-fx-planning="off"]) #content[data-bv-page="planning"] table tbody tr:not(.bv-dt-detail-row):hover td,
-:root:not([data-bv-fx-reeligibility="off"]) #content[data-bv-page="reeligibility"] table tbody tr:not(.bv-dt-detail-row):hover td,
-:root:not([data-bv-fx-taxes="off"]) #content[data-bv-page="taxes"] table tbody tr:not(.bv-dt-detail-row):hover td {
-  background-color: color-mix(in srgb, var(--accent) 7%, var(--surface)) !important;
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--accent) 22%, transparent), inset 0 -1px 0 color-mix(in srgb, var(--accent) 22%, transparent);
+:root:not([data-bv-fx-interventions="off"]) #upcoming-interventions-card .bv-intervention-row:hover {
+  border-color: color-mix(in srgb, var(--bv-glow, var(--accent)) 45%, var(--bv-border)) !important;
 }
-#content[data-bv-page="transactions"] table tbody tr td,
-#content[data-bv-page="fees"] table tbody tr td,
-#content[data-bv-page="transfers"] table tbody tr td,
-#content[data-bv-page="expected-bonuses"] table tbody tr td,
-#content[data-bv-page="planning"] table tbody tr td,
-#content[data-bv-page="reeligibility"] table tbody tr td,
-#content[data-bv-page="taxes"] table tbody tr td {
-  transition: background-color 0.18s ease, box-shadow 0.18s ease;
+:root:not([data-bv-fx-interventions="off"]) #upcoming-interventions-card .bv-intervention-row:active {
+  transform: scale(0.996);
+}
+
+/* Seamless flush edge-to-edge rounded spotlight overlay for all table rows */
+.bv-row-glow-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  border-radius: 10px;
+  pointer-events: none;
+  z-index: 1;
+  opacity: 0;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--bv-glow, var(--accent)) 42%, transparent);
+  background:
+    radial-gradient(280px circle at var(--mx, 50%) var(--my, 50%), color-mix(in srgb, var(--bv-glow, var(--accent)) 18%, transparent), transparent 66%),
+    color-mix(in srgb, var(--bv-glow, var(--accent)) 6%, transparent);
+  box-shadow: 0 6px 20px -14px color-mix(in srgb, var(--bv-glow, var(--accent)) 45%, transparent);
+  transition: transform 95ms cubic-bezier(0.22, 1, 0.36, 1), width 95ms cubic-bezier(0.22, 1, 0.36, 1), height 95ms cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease, border-color 0.18s ease;
+  will-change: transform, opacity;
+}
+.bv-row-glow-layer.visible {
+  opacity: 1;
+}
+.bv-row-glow-layer.bv-row-glow-instant {
+  transition: opacity 0.14s ease !important;
+}
+/* Subtle predictive pre-fire outline (hardcoded 30% strength) */
+.bv-row-preview-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  border-radius: 10px;
+  pointer-events: none;
+  z-index: 1;
+  opacity: 0;
+  border: 1px solid color-mix(in srgb, var(--bv-glow, var(--accent)) 18%, transparent);
+  background: color-mix(in srgb, var(--bv-glow, var(--accent)) 2.7%, transparent);
+  transition: opacity 0.16s ease, transform 0.08s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, opacity;
+}
+#content table tbody tr {
+  position: relative;
+  transition: transform 0.12s ease;
+}
+#content[data-bv-page="transactions"] table tbody tr:not(.bv-dt-detail-row):active,
+#content[data-bv-page="fees"] table tbody tr:not(.bv-dt-detail-row):active,
+#content[data-bv-page="transfers"] table tbody tr:not(.bv-dt-detail-row):active,
+#content[data-bv-page="expected-bonuses"] table tbody tr:not(.bv-dt-detail-row):active,
+#content[data-bv-page="planning"] table tbody tr:not(.bv-dt-detail-row):active,
+#content[data-bv-page="reeligibility"] table tbody tr:not(.bv-dt-detail-row):active,
+#content[data-bv-page="taxes"] table tbody tr:not(.bv-dt-detail-row):active {
+  transform: scale(0.996);
+  transition-duration: 0.08s;
+}
+#content table tbody tr:hover td {
+  position: relative;
+  z-index: 2;
+}
+/* Let the floating rounded spotlight layer own the hover visual cleanly (no square corner bleed) */
+#content[data-bv-page="transactions"] table tbody tr:not(.bv-dt-detail-row):hover,
+#content[data-bv-page="fees"] table tbody tr:not(.bv-dt-detail-row):hover,
+#content[data-bv-page="transfers"] table tbody tr:not(.bv-dt-detail-row):hover,
+#content[data-bv-page="expected-bonuses"] table tbody tr:not(.bv-dt-detail-row):hover,
+#content[data-bv-page="planning"] table tbody tr:not(.bv-dt-detail-row):hover,
+#content[data-bv-page="reeligibility"] table tbody tr:not(.bv-dt-detail-row):hover,
+#content[data-bv-page="taxes"] table tbody tr:not(.bv-dt-detail-row):hover {
+  background-image: none !important;
+  background-color: transparent !important;
+  outline: none !important;
+}
+#content[data-bv-page="taxes"] table tbody tr:not(.bv-dt-detail-row) {
+  border-radius: 10px;
+}
+#content[data-bv-page="taxes"] table tbody tr:not(.bv-dt-detail-row):hover {
+  background: transparent !important;
+}
+#content[data-bv-page="transactions"] table tbody tr:not(.bv-dt-detail-row):hover td,
+#content[data-bv-page="fees"] table tbody tr:not(.bv-dt-detail-row):hover td,
+#content[data-bv-page="transfers"] table tbody tr:not(.bv-dt-detail-row):hover td,
+#content[data-bv-page="expected-bonuses"] table tbody tr:not(.bv-dt-detail-row):hover td,
+#content[data-bv-page="planning"] table tbody tr:not(.bv-dt-detail-row):hover td,
+#content[data-bv-page="reeligibility"] table tbody tr:not(.bv-dt-detail-row):hover td,
+#content[data-bv-page="taxes"] table tbody tr:not(.bv-dt-detail-row):hover td {
+  background: transparent !important;
+  box-shadow: none !important;
 }
 
 /* Visually distinguish Inactive account cards on the Accounts page */

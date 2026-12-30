@@ -19,6 +19,7 @@
   let activeCtxMenu = null;
   let bvInboxItems = [];
   let bvInboxOpen = false;
+  let bvSettingsOverlayOpen = false;
   let bvInboxFilter = "all"; // pending | completed | all
   let bvInboxSearch = "";
   let bvInboxAccountFilter = "all"; // all | unassigned | <accountId>
@@ -29,6 +30,7 @@
   let bvCardScaleLoaded = false;
 
   function activePage() {
+    if (bvSettingsOverlayOpen) return "settings";
     if (bvInboxOpen) return "inbox";
     return typeof currentPage !== "undefined" ? currentPage : "dashboard";
   }
@@ -38,8 +40,10 @@
   }
 
   // --- Frosted-Glass Context Menu ---
+  let activeCtxTrigger = null;
   function closeCtxMenu() {
     if (activeCtxMenu) { activeCtxMenu.remove(); activeCtxMenu = null; }
+    activeCtxTrigger = null;
   }
 
   document.addEventListener("click", closeCtxMenu);
@@ -47,9 +51,14 @@
   window.addEventListener("resize", closeCtxMenu);
   window.addEventListener("scroll", closeCtxMenu, true);
 
-  function showCtxMenu(x, y, items) {
+  function showCtxMenu(x, y, items, triggerEl) {
+    if (triggerEl && activeCtxMenu && activeCtxTrigger === triggerEl) {
+      closeCtxMenu();
+      return;
+    }
     closeCtxMenu();
     if (!items.length) return;
+    activeCtxTrigger = triggerEl || null;
     const menu = document.createElement("div");
     menu.className = "bv-ctx-menu";
     items.forEach((it) => {
@@ -133,11 +142,13 @@
       });
     }
     if (editBtn) {
-      items.push({ label: "Edit", shortcut: "Double-click", action: () => editBtn.click() });
+      items.push({ label: "Edit", shortcut: tr.onclick ? "Click" : "", action: () => editBtn.click() });
     } else if (tr.onclick) {
-      items.push({ label: "Edit", shortcut: "Double-click", action: () => tr.click() });
+      items.push({ label: "Edit", shortcut: "Click", action: () => tr.click() });
     }
     if (dupBtn) items.push({ label: "Duplicate", action: () => dupBtn.click() });
+    else if (tr.dataset.bvTxnId) items.push({ label: "Duplicate", action: () => window.bvDuplicateTransaction(tr.dataset.bvTxnId) });
+    else if (tr.dataset.bvTransferId) items.push({ label: "Duplicate", action: () => window.bvDuplicateTransfer(tr.dataset.bvTransferId) });
     if (createBtn) items.push({ label: "Create Account", action: () => createBtn.click() });
     if (delBtn) {
       if (items.length) items.push("---");
@@ -166,7 +177,7 @@
       if (card && !card.querySelector(".bv-ctx-hint")) {
         const hint = document.createElement("div");
         hint.className = "bv-ctx-hint";
-        hint.textContent = "Double-click row to edit · Right-click or tap ⋯ for actions";
+        hint.textContent = "Click row to edit · Right-click or tap ⋯ for actions";
         card.appendChild(hint);
       }
 
@@ -207,7 +218,7 @@
             more.onclick = (e) => {
               e.stopPropagation();
               const r = more.getBoundingClientRect();
-              showCtxMenu(r.right - 190, r.bottom + 6, buildRowActions(tr, table, page));
+              showCtxMenu(r.right - 190, r.bottom + 6, buildRowActions(tr, table, page), more);
             };
             lastCell.appendChild(more);
           }
@@ -589,7 +600,7 @@
         moreBtn.onclick = (e) => {
           e.stopPropagation();
           const r = moreBtn.getBoundingClientRect();
-          showCtxMenu(r.right - 190, r.bottom + 6, buildRowActions(tr, table, page));
+          showCtxMenu(r.right - 190, r.bottom + 6, buildRowActions(tr, table, page), e.currentTarget);
         };
         card.addEventListener("contextmenu", (e) => {
           e.preventDefault();
@@ -1115,21 +1126,34 @@
       items.push({ label: "Edit Account", action: () => typeof editAccount === "function" && editAccount(acc.id) });
       items.push("---");
       items.push({
-        label: "Dismiss Fee Alert",
+        label: "Clear Fee Requirement",
         danger: true,
-        action: () => {
-          const prev = { feeOverdueDismissed: acc.feeOverdueDismissed, feeOverdueDismissedDate: acc.feeOverdueDismissedDate };
-          acc.feeOverdueDismissed = true;
-          acc.feeOverdueDismissedDate = todayISO();
-          google.script.run.withSuccessHandler(() => {
-            if (typeof checkAutoSatisfaction === "function") checkAutoSatisfaction(true);
-            showUndoToast("Fee alert dismissed", () => {
-              Object.assign(acc, prev);
-              google.script.run.withSuccessHandler(() => syncAfterUpdate("Alert restored")).updateAccount(acc);
-            });
-          }).updateAccount(acc);
-        },
+        action: () => window.bvClearFeeRequirement(acc),
       });
+      if (item.isOverdue) {
+        items.push("---");
+        items.push({
+          label: "Dismiss Overdue Fee",
+          danger: true,
+          action: () => {
+            const prev = { feeOverdueDismissed: acc.feeOverdueDismissed, feeOverdueDismissedDate: acc.feeOverdueDismissedDate };
+            const key = bvHiddenIvKey(item);
+            acc.feeOverdueDismissed = true;
+            acc.feeOverdueDismissedDate = todayISO();
+            google.script.run.withSuccessHandler(() => {
+              const cur = bvLoadHiddenIvs();
+              if (!cur.includes(key)) { cur.push(key); bvSaveHiddenIvs(cur); }
+              bvSyncHiddenInterventionsUI();
+              if (typeof checkAutoSatisfaction === "function") checkAutoSatisfaction(true);
+              showUndoToast("Overdue fee dismissed", () => {
+                Object.assign(acc, prev);
+                bvSaveHiddenIvs(bvLoadHiddenIvs().filter((k) => k !== key));
+                google.script.run.withSuccessHandler(() => syncAfterUpdate("Alert restored")).updateAccount(acc);
+              });
+            }).updateAccount(acc);
+          },
+        });
+      }
     } else if (item.type === "Transfer" && mt) {
       items.push({ label: "Mark Transfer Done…", action: () => completeTransfer(mt) });
       items.push({
@@ -1139,24 +1163,102 @@
           if (typeof editMonthlyTransfer === "function") editMonthlyTransfer(mt.id);
         },
       });
-      items.push("---");
-      items.push({
-        label: "Dismiss Transfer Alert",
-        danger: true,
-        action: () => {
-          const prev = mt.overdueDismissed;
-          mt.overdueDismissed = true;
-          google.script.run.withSuccessHandler(() => {
-            if (typeof checkAutoSatisfaction === "function") checkAutoSatisfaction(true);
-            showUndoToast("Transfer alert dismissed", () => {
-              mt.overdueDismissed = prev;
-              google.script.run.withSuccessHandler(() => syncAfterUpdate("Alert restored")).updateMonthlyTransfer(mt);
-            });
-          }).updateMonthlyTransfer(mt);
-        },
-      });
+      if (item.isOverdue) {
+        items.push("---");
+        items.push({
+          label: "Dismiss Overdue Transfer",
+          danger: true,
+          action: () => {
+            const prev = mt.overdueDismissed;
+            const key = bvHiddenIvKey(item);
+            mt.overdueDismissed = true;
+            google.script.run.withSuccessHandler(() => {
+              const cur = bvLoadHiddenIvs();
+              if (!cur.includes(key)) { cur.push(key); bvSaveHiddenIvs(cur); }
+              bvSyncHiddenInterventionsUI();
+              if (typeof checkAutoSatisfaction === "function") checkAutoSatisfaction(true);
+              showUndoToast("Overdue transfer dismissed", () => {
+                mt.overdueDismissed = prev;
+                bvSaveHiddenIvs(bvLoadHiddenIvs().filter((k) => k !== key));
+                google.script.run.withSuccessHandler(() => syncAfterUpdate("Alert restored")).updateMonthlyTransfer(mt);
+              });
+            }).updateMonthlyTransfer(mt);
+          },
+        });
+      }
     }
+    if (items.length) items.push("---");
+    items.push({
+      label: "Hide from Upcoming",
+      action: () => {
+        const key = bvHiddenIvKey(item);
+        const cur = bvLoadHiddenIvs();
+        if (!cur.includes(key)) {
+          cur.push(key);
+          bvSaveHiddenIvs(cur);
+        }
+        bvSyncHiddenInterventionsUI();
+        if (typeof showUndoToast === "function") {
+          showUndoToast("Hidden from Upcoming Interventions", () => {
+            bvSaveHiddenIvs(bvLoadHiddenIvs().filter((k) => k !== key));
+            bvSyncHiddenInterventionsUI();
+          });
+        }
+      },
+    });
     return items;
+  }
+
+  function bvHiddenIvKey(item) {
+    return `${item.type || ""}|${item.accountId || item.transferId || item.name || ""}|${item.dueDate || ""}`;
+  }
+  function bvLoadHiddenIvs() {
+    try { return JSON.parse(localStorage.getItem("bvHiddenInterventions") || "[]") || []; } catch (_) { return []; }
+  }
+  function bvSaveHiddenIvs(arr) {
+    try { localStorage.setItem("bvHiddenInterventions", JSON.stringify(arr)); } catch (_) {}
+  }
+
+  function bvSyncHiddenInterventionsUI() {
+    const card = document.getElementById("upcoming-interventions-card");
+    if (!card) return;
+    const rows = Array.from(card.querySelectorAll(".bv-intervention-row"));
+    const list = window.bvVisibleInterventions || [];
+    const hidden = new Set(bvLoadHiddenIvs());
+    let hiddenCount = 0;
+    rows.forEach((row, idx) => {
+      const item = list[idx];
+      if (!item) return;
+      const isHidden = hidden.has(bvHiddenIvKey(item));
+      if (!row.dataset.bvOrigDisplay && row.style.display && row.style.display !== "none") {
+        row.dataset.bvOrigDisplay = row.style.display;
+      }
+      row.style.display = isHidden ? "none" : (row.dataset.bvOrigDisplay || "flex");
+      if (isHidden) hiddenCount++;
+    });
+    let btn = card.querySelector("#bv-iv-unhide-btn");
+    if (hiddenCount > 0) {
+      if (!btn) {
+        const hdr = card.querySelector("h3") || card.firstElementChild;
+        if (hdr) {
+          btn = document.createElement("button");
+          btn.id = "bv-iv-unhide-btn";
+          btn.type = "button";
+          btn.className = "btn";
+          btn.style.cssText = "float:right;padding:4px 10px;font-size:11.5px;margin-top:-2px;";
+          btn.onclick = (e) => {
+            e.stopPropagation();
+            bvSaveHiddenIvs([]);
+            bvSyncHiddenInterventionsUI();
+            if (typeof showToast === "function") showToast("All hidden interventions restored");
+          };
+          hdr.parentNode.insertBefore(btn, hdr);
+        }
+      }
+      if (btn) btn.textContent = `Show ${hiddenCount} hidden`;
+    } else if (btn) {
+      btn.remove();
+    }
   }
 
   function enhanceUpcomingInterventions() {
@@ -1164,6 +1266,7 @@
     const rows = document.querySelectorAll("#upcoming-interventions-card .bv-intervention-row");
     const list = window.bvVisibleInterventions || [];
     if (!rows.length || !list.length) return;
+    bvSyncHiddenInterventionsUI();
 
     rows.forEach((row, idx) => {
       if (row.dataset.bvIvBound === "1") return;
@@ -1190,7 +1293,7 @@
         more.onclick = (e) => {
           e.stopPropagation();
           const r = more.getBoundingClientRect();
-          showCtxMenu(r.right - 200, r.bottom + 6, buildInterventionActions(item));
+          showCtxMenu(r.right - 200, r.bottom + 6, buildInterventionActions(item), more);
         };
         wrap.appendChild(more);
         right.appendChild(wrap);
@@ -1334,7 +1437,8 @@
       if (!td || td.querySelector(".bv-elig-badge")) return;
       const text = td.textContent.trim();
       if (!text || text === "—") return;
-      const parsed = new Date(text);
+      const _pm = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      const parsed = _pm ? new Date(Number(_pm[1]), Number(_pm[2]) - 1, Number(_pm[3])) : new Date(text);
       if (isNaN(parsed.getTime())) return;
       parsed.setHours(0, 0, 0, 0);
       const diff = Math.round((parsed - today) / 86400000);
@@ -3400,29 +3504,227 @@
     appearanceCard.appendChild(det);
   }
 
+  function bvPageToFxKey(page) {
+    if (page === "expected-bonuses") return "expected";
+    return page;
+  }
+
   function bvBindCardSpotlight() {
     if (bvSpotlightBound) return;
     bvSpotlightBound = true;
     applyHoverEffects();
     let rafId = 0;
     let pendingCard = null;
+    let pendingRow = null;
+    let pendingNextRow = null;
+    let pendingPreviewAlpha = 0;
     let pendingX = 0;
     let pendingY = 0;
+    let lastMoveY = 0;
+    let lastMoveT = 0;
+    let smoothVy = 0; // px/ms, lightly smoothed vertical velocity
+    let idleTimer = 0;
+    let activeLayer = null;
+    let activePreview = null;
+
+    const hideLayer = () => {
+      if (idleTimer) { clearTimeout(idleTimer); idleTimer = 0; }
+      if (activeLayer) {
+        activeLayer.classList.remove("visible");
+        activeLayer = null;
+      }
+      if (activePreview) {
+        activePreview.style.opacity = "0";
+        activePreview = null;
+      }
+      smoothVy = 0;
+    };
+
+    const getRowLayer = (cardWrap) => {
+      if (!cardWrap) return null;
+      if (getComputedStyle(cardWrap).position === "static") {
+        cardWrap.style.position = "relative";
+      }
+      let layer = cardWrap.querySelector(":scope > .bv-row-glow-layer");
+      if (!layer) {
+        layer = document.createElement("div");
+        layer.className = "bv-row-glow-layer";
+        layer.setAttribute("aria-hidden", "true");
+        cardWrap.appendChild(layer);
+      }
+      return layer;
+    };
+
+    const getPreviewLayer = (cardWrap) => {
+      if (!cardWrap) return null;
+      if (getComputedStyle(cardWrap).position === "static") {
+        cardWrap.style.position = "relative";
+      }
+      let layer = cardWrap.querySelector(":scope > .bv-row-preview-layer");
+      if (!layer) {
+        layer = document.createElement("div");
+        layer.className = "bv-row-preview-layer";
+        layer.setAttribute("aria-hidden", "true");
+        cardWrap.appendChild(layer);
+      }
+      return layer;
+    };
+
+    const glowForRow = (row) => {
+      const status = (row && row.dataset && row.dataset.bvStatus) || "";
+      return status === "received" ? "#22c55e" :
+        status === "expected" ? "#f59e0b" :
+        status === "missed" ? "#ef4444" :
+        status === "unknown" ? "#94a3b8" :
+        "";
+    };
+
     document.addEventListener("pointermove", (e) => {
-      const card = e.target && e.target.closest && e.target.closest(".account-card, .bv-full-card, .bv-tax-year-card, #bv-dash-pending-card, #bv-dash-received-card, #upcoming-interventions-card .intervention-item");
-      if (!card) return;
-      pendingCard = card;
-      pendingX = e.clientX;
-      pendingY = e.clientY;
+      const now = performance.now();
+      const dt = lastMoveT ? Math.max(1, Math.min(80, now - lastMoveT)) : 16;
+      const instVy = lastMoveT ? (e.clientY - lastMoveY) / dt : 0;
+      // Stronger EMA smoothing so slow drifting never jitters the preview on/off
+      smoothVy = smoothVy * 0.72 + instVy * 0.28;
+      lastMoveY = e.clientY;
+      lastMoveT = now;
+
+      const target = e.target;
+      let tr = target && target.closest && target.closest("#content table tbody tr:not(.bv-dt-detail-row)");
+      // When gliding across the tiny gap between rows inside a tbody, keep the overlay alive on the nearest row.
+      if (!tr) {
+        const tbody = target && target.closest && target.closest("#content table tbody");
+        if (tbody) {
+          const rows = Array.from(tbody.querySelectorAll("tr:not(.bv-dt-detail-row)"));
+          let best = null;
+          let bestDist = Infinity;
+          rows.forEach((r) => {
+            const rect = r.getBoundingClientRect();
+            const d = e.clientY < rect.top ? rect.top - e.clientY : e.clientY > rect.bottom ? e.clientY - rect.bottom : 0;
+            if (d < bestDist) { bestDist = d; best = r; }
+          });
+          if (best && bestDist <= 14) tr = best;
+        }
+      }
+      if (tr) {
+        const page = activePage();
+        const fxKey = bvPageToFxKey(page);
+        if (document.documentElement.getAttribute(`data-bv-fx-${fxKey}`) === "off") {
+          hideLayer();
+        } else {
+          // Balanced 45ms predictive look-ahead (capped at 14px)
+          const lead = Math.max(-14, Math.min(14, smoothVy * 45));
+          const projectedY = e.clientY + lead;
+          const rr = tr.getBoundingClientRect();
+          // Hardcoded 30% predictive prefire with anti-flicker velocity hysteresis (ignores grandma-slow drift)
+          let nextRow = null;
+          let alpha = 0;
+          const speed = Math.abs(smoothVy);
+          const wasShowing = pendingNextRow !== null;
+          const minSpeed = wasShowing ? 0.09 : 0.18;
+          if (speed > minSpeed) {
+            const sibling = smoothVy > 0 ? tr.nextElementSibling : tr.previousElementSibling;
+            if (sibling && sibling.tagName === "TR" && !sibling.classList.contains("bv-dt-detail-row")) {
+              const distToEdge = smoothVy > 0 ? Math.max(0, rr.bottom - e.clientY) : Math.max(0, e.clientY - rr.top);
+              const threshold = Math.min(30, rr.height * 0.6);
+              if (distToEdge <= threshold || (smoothVy > 0 && projectedY >= rr.bottom) || (smoothVy < 0 && projectedY <= rr.top)) {
+                nextRow = sibling;
+                const prox = 1 - Math.min(1, distToEdge / Math.max(1, threshold));
+                const speedBoost = Math.min(0.35, speed * 0.45);
+                const mult = 30 / 65;
+                alpha = Math.min(0.55, (0.28 + prox * 0.35 + speedBoost) * mult);
+              }
+            }
+          }
+          pendingRow = tr;
+          pendingNextRow = nextRow;
+          pendingPreviewAlpha = alpha;
+          pendingCard = null;
+          pendingX = e.clientX;
+          pendingY = e.clientY;
+          if (idleTimer) clearTimeout(idleTimer);
+          idleTimer = setTimeout(() => {
+            if (activePreview) activePreview.style.opacity = "0";
+            smoothVy = 0;
+          }, 140);
+        }
+      } else {
+        hideLayer();
+        pendingRow = null;
+        pendingNextRow = null;
+        const card = target && target.closest && target.closest(".account-card, .bv-full-card, .bv-tax-year-card, #bv-dash-pending-card, #bv-dash-received-card, #upcoming-interventions-card .bv-intervention-row");
+        if (!card) return;
+        if (card.classList && card.classList.contains("bv-intervention-row") && !card.dataset.bvUrgency) {
+          const txt = (card.textContent || "").toLowerCase();
+          if (txt.includes("past due") || txt.includes("overdue")) card.dataset.bvUrgency = "overdue";
+          else if (/\b[0-3]\s*day/.test(txt) || txt.includes("today") || txt.includes("tomorrow")) card.dataset.bvUrgency = "soon";
+          else card.dataset.bvUrgency = "normal";
+        }
+        pendingCard = card;
+        pendingX = e.clientX;
+        pendingY = e.clientY;
+      }
+
       if (rafId) return;
       rafId = requestAnimationFrame(() => {
         rafId = 0;
-        if (!pendingCard || !pendingCard.isConnected) return;
-        const r = pendingCard.getBoundingClientRect();
-        pendingCard.style.setProperty("--mx", `${pendingX - r.left}px`);
-        pendingCard.style.setProperty("--my", `${pendingY - r.top}px`);
+        if (pendingRow && pendingRow.isConnected) {
+          const wrap = pendingRow.closest(".card") || pendingRow.closest("table").parentElement;
+          const layer = getRowLayer(wrap);
+          const preview = getPreviewLayer(wrap);
+          if (layer) {
+            const wasHidden = !layer.classList.contains("visible");
+            if (activeLayer && activeLayer !== layer) activeLayer.classList.remove("visible");
+            activeLayer = layer;
+            const wr = wrap.getBoundingClientRect();
+            const rr = pendingRow.getBoundingClientRect();
+            const left = Math.max(0, rr.left - wr.left);
+            const top = rr.top - wr.top;
+            const width = Math.max(0, rr.width);
+            const height = Math.max(0, rr.height);
+            const glow = glowForRow(pendingRow);
+            if (glow) layer.style.setProperty("--bv-glow", glow);
+            else layer.style.removeProperty("--bv-glow");
+            if (wasHidden) layer.classList.add("bv-row-glow-instant");
+            layer.style.transform = `translate3d(${left}px, ${top}px, 0)`;
+            layer.style.width = `${width}px`;
+            layer.style.height = `${height}px`;
+            layer.style.setProperty("--mx", `${pendingX - rr.left}px`);
+            layer.style.setProperty("--my", `${pendingY - rr.top}px`);
+            layer.classList.add("visible");
+            if (wasHidden) {
+              void layer.offsetHeight;
+              layer.classList.remove("bv-row-glow-instant");
+            }
+          }
+          if (preview) {
+            if (activePreview && activePreview !== preview) activePreview.style.opacity = "0";
+            activePreview = preview;
+            if (pendingNextRow && pendingNextRow.isConnected && pendingPreviewAlpha > 0.01) {
+              const wr = wrap.getBoundingClientRect();
+              const nr = pendingNextRow.getBoundingClientRect();
+              const glow = glowForRow(pendingNextRow);
+              if (glow) preview.style.setProperty("--bv-glow", glow);
+              else preview.style.removeProperty("--bv-glow");
+              preview.style.transform = `translate3d(${Math.max(0, nr.left - wr.left)}px, ${nr.top - wr.top}px, 0)`;
+              preview.style.width = `${Math.max(0, nr.width)}px`;
+              preview.style.height = `${Math.max(0, nr.height)}px`;
+              preview.style.opacity = pendingPreviewAlpha.toFixed(3);
+            } else {
+              preview.style.opacity = "0";
+            }
+          }
+          return;
+        }
+        if (pendingCard && pendingCard.isConnected) {
+          const r = pendingCard.getBoundingClientRect();
+          pendingCard.style.setProperty("--mx", `${pendingX - r.left}px`);
+          pendingCard.style.setProperty("--my", `${pendingY - r.top}px`);
+        }
       });
     }, { passive: true });
+
+    document.addEventListener("pointerleave", hideLayer, true);
+    window.addEventListener("scroll", hideLayer, true);
   }
 
   const bvStatTargets = new WeakMap();
@@ -3582,8 +3884,9 @@
         const buildFeeMenu = (acc) => {
           const isSat = !!(acc.feeSatisfied || acc.feeManuallySatisfied);
           return [
-            { label: "Edit Requirement", action: () => typeof editFeeRequirement === "function" && editFeeRequirement(acc.id) },
+            { label: "Edit Requirement", shortcut: "Click", action: () => typeof editFeeRequirement === "function" && editFeeRequirement(acc.id) },
             { label: isSat ? "Mark Pending" : "Mark Satisfied", action: () => typeof toggleFeeSatisfaction === "function" && toggleFeeSatisfaction(acc.id, !isSat) },
+            { label: "Duplicate Account", action: () => window.bvDuplicateAccount(acc.id) },
             { label: "Open Full Account", action: () => typeof editAccount === "function" && editAccount(acc.id) },
             "---",
             {
@@ -3638,7 +3941,7 @@
           more.onclick = (e) => {
             e.stopPropagation();
             const r = more.getBoundingClientRect();
-            showCtxMenu(r.right - 190, r.bottom + 6, buildFeeMenu(acc));
+            showCtxMenu(r.right - 190, r.bottom + 6, buildFeeMenu(acc), e.currentTarget);
           };
           td.appendChild(more);
           tr.appendChild(td);
@@ -4701,6 +5004,243 @@
     bvMaybeShowOnboarding();
     setTimeout(bvMaybeCheckOrAskUpdates, 1200);
   }
+
+  // --- Duplicate helpers for Transactions, Planned Transfers, and Fee Tracker (Accounts) ---
+  window.bvDuplicateTransaction = function (id) {
+    if (typeof transactions === "undefined") return;
+    const src = transactions.find((t) => String(t.id) === String(id));
+    if (!src) return;
+    const copy = Object.assign({}, src);
+    delete copy.id;
+    google.script.run
+      .withSuccessHandler(() => {
+        if (typeof showToast === "function") showToast("Transaction duplicated");
+        if (typeof checkAutoSatisfaction === "function") checkAutoSatisfaction(true);
+      })
+      .withFailureHandler((e) => typeof showToast === "function" && showToast("Duplicate failed: " + (e.message || e)))
+      .createTransaction(copy);
+  };
+
+  window.bvDuplicateTransfer = function (id) {
+    if (typeof monthlyTransfers === "undefined") return;
+    const src = monthlyTransfers.find((t) => String(t.id) === String(id));
+    if (!src) return;
+    const copy = Object.assign({}, src);
+    delete copy.id;
+    delete copy.overdueDismissed;
+    copy.satisfied = false;
+    copy.manuallySatisfied = false;
+    copy.satisfiedDate = null;
+    copy.satisfiedPeriod = null;
+    if (copy.description) copy.description = String(copy.description) + " (Copy)";
+    google.script.run
+      .withSuccessHandler(() => {
+        if (typeof showToast === "function") showToast("Transfer duplicated");
+        if (typeof loadData === "function") loadData(() => typeof renderPage === "function" && renderPage("transfers"));
+      })
+      .withFailureHandler((e) => typeof showToast === "function" && showToast("Duplicate failed: " + (e.message || e)))
+      .createMonthlyTransfer(copy);
+  };
+
+  window.bvDuplicateAccount = function (id) {
+    if (typeof accounts === "undefined") return;
+    const src = accounts.find((a) => String(a.id) === String(id));
+    if (!src) return;
+    const copy = Object.assign({}, src);
+    delete copy.id;
+    const baseName = String(copy.accountName || copy.name || copy.bank || "Account");
+    copy.accountName = baseName.endsWith(" (Copy)") ? baseName : baseName + " (Copy)";
+    if (copy.name) copy.name = copy.accountName;
+    copy.bonusReceived = false;
+    copy.feeSatisfied = false;
+    copy.feeManuallySatisfied = false;
+    copy.feeSatisfiedDate = null;
+    copy.feeSatisfiedPeriod = null;
+    copy.feeOverdueDismissed = false;
+    google.script.run
+      .withSuccessHandler(() => {
+        if (typeof showToast === "function") showToast("Account duplicated");
+        if (typeof loadData === "function") loadData(() => typeof renderPage === "function" && renderPage(activePage()));
+      })
+      .withFailureHandler((e) => typeof showToast === "function" && showToast("Duplicate failed: " + (e.message || e)))
+      .createAccount(copy);
+  };
+
+  // --- Global shortcuts: solo Right Shift -> floating Settings popup (lossless), Escape -> animated close ---
+  let bvRshiftSolo = false;
+  let bvRshiftDownAt = 0;
+  let bvPrevFocusEl = null;
+  let bvInertEls = [];
+  let bvSettingsOverlayObs = null;
+
+  function bvSetUnderlyingInert(makeInert) {
+    if (makeInert) {
+      bvInertEls = [];
+      Array.from(document.body.children).forEach((el) => {
+        if (el.id === "bv-settings-overlay" || el.id === "bv-confirm-modal" || el.id === "bv-prompt-modal" || el.id === "bv-update-modal" || el.id === "toast") return;
+        if (!el.inert) {
+          el.inert = true;
+          bvInertEls.push(el);
+        }
+      });
+    } else {
+      bvInertEls.forEach((el) => { try { el.inert = false; } catch (_) {} });
+      bvInertEls = [];
+    }
+  }
+
+  function bvRunOverlaySettingsInjectors() {
+    try { injectAppearancePolish(); } catch (_) {}
+    try { injectStorageFoldersSettings(); } catch (_) {}
+    try { injectSyncSettings(); } catch (_) {}
+    try { injectCalendarSettings(); } catch (_) {}
+    try { injectNotifierSettings(); } catch (_) {}
+    try { injectUpdatesSettings(); } catch (_) {}
+    try { injectProfilesSettings(); } catch (_) {}
+  }
+
+  window.bvCloseSettingsOverlay = function () {
+    const ov = document.getElementById("bv-settings-overlay");
+    if (!ov || ov.classList.contains("bv-modal-closing")) return;
+    if (bvSettingsOverlayObs) { bvSettingsOverlayObs.disconnect(); bvSettingsOverlayObs = null; }
+    ov.classList.add("bv-modal-closing");
+    setTimeout(() => {
+      ov.remove();
+      bvSettingsOverlayOpen = false;
+      bvSetUnderlyingInert(false);
+      if (bvPrevFocusEl && bvPrevFocusEl.isConnected && typeof bvPrevFocusEl.focus === "function") {
+        try { bvPrevFocusEl.focus(); } catch (_) {}
+      }
+      bvPrevFocusEl = null;
+    }, 195);
+  };
+
+  window.bvOpenSettingsOverlay = function () {
+    if (document.getElementById("bv-settings-overlay")) {
+      window.bvCloseSettingsOverlay();
+      return;
+    }
+    if (typeof renderSettings !== "function") return;
+    bvPrevFocusEl = document.activeElement;
+    bvSettingsOverlayOpen = true;
+    const ov = document.createElement("div");
+    ov.id = "bv-settings-overlay";
+    ov.setAttribute("role", "dialog");
+    ov.setAttribute("aria-modal", "true");
+    ov.setAttribute("aria-label", "Settings");
+    ov.innerHTML = `
+      <div class="bv-settings-overlay-card">
+        <div id="bv-settings-overlay-body"></div>
+      </div>
+      <button type="button" class="bv-settings-overlay-close" aria-label="Close Settings">×</button>
+    `;
+    ov.addEventListener("click", (e) => { if (e.target === ov) window.bvCloseSettingsOverlay(); });
+    ov.querySelector(".bv-settings-overlay-close").onclick = () => window.bvCloseSettingsOverlay();
+    document.body.appendChild(ov);
+    bvSetUnderlyingInert(true);
+
+    const body = ov.querySelector("#bv-settings-overlay-body");
+    renderSettings(body);
+    bvSettingsOverlayObs = new MutationObserver(() => {
+      if (!bvSettingsOverlayOpen) return;
+      bvRunOverlaySettingsInjectors();
+    });
+    bvSettingsOverlayObs.observe(body, { childList: true, subtree: true });
+    setTimeout(bvRunOverlaySettingsInjectors, 80);
+  };
+
+  // Shared instant-clear helper with Undo toast (used by Fee Tracker, Upcoming Interventions & fee-edit-modal)
+  window.bvClearFeeRequirement = function (acc) {
+    if (!acc) return;
+    const prev = {
+      feeRequirement: acc.feeRequirement,
+      feeFrequency: acc.feeFrequency,
+      feeRange: acc.feeRange,
+      feeSatisfied: acc.feeSatisfied,
+      feeManuallySatisfied: acc.feeManuallySatisfied,
+      feeSatisfiedDate: acc.feeSatisfiedDate,
+      feeSatisfiedPeriod: acc.feeSatisfiedPeriod,
+    };
+    const updated = Object.assign({}, acc, {
+      feeRequirement: "",
+      feeRange: "",
+      feeSatisfied: false,
+      feeManuallySatisfied: false,
+      feeSatisfiedDate: null,
+      feeSatisfiedPeriod: null,
+    });
+    google.script.run.withSuccessHandler(() => {
+      Object.assign(acc, updated);
+      const pg = activePage();
+      if (typeof renderPage === "function" && (pg === "fees" || pg === "dashboard")) renderPage(pg);
+      if (typeof showUndoToast === "function") {
+        showUndoToast("Fee requirement cleared", () => {
+          Object.assign(acc, prev);
+          google.script.run.withSuccessHandler(() => {
+            const curPg = activePage();
+            if (typeof renderPage === "function" && (curPg === "fees" || curPg === "dashboard")) renderPage(curPg);
+          }).updateAccount(Object.assign({}, acc, prev));
+        });
+      }
+    }).updateAccount(updated);
+  };
+
+  function bvAnimatedCloseTopModal() {
+    const candidates = Array.from(document.querySelectorAll('.modal[style*="flex"], #bv-tour-overlay[style*="flex"]'))
+      .filter((el) => el.offsetParent !== null && !el.classList.contains("bv-modal-closing"));
+    const top = candidates[candidates.length - 1];
+    if (!top) return false;
+    top.classList.add("bv-modal-closing");
+    setTimeout(() => {
+      top.classList.remove("bv-modal-closing");
+      const closeFn =
+        top.id === "acc-modal" && typeof closeAccModal === "function" ? closeAccModal :
+        top.id === "txn-modal" && typeof closeTxnModal === "function" ? closeTxnModal :
+        top.id === "fee-edit-modal" && typeof closeFeeEditModal === "function" ? closeFeeEditModal :
+        top.id === "bv-portal-modal" && typeof bvPortalClose === "function" ? bvPortalClose :
+        top.id === "bv-tour-overlay" && typeof bvFinishTutorial === "function" ? bvFinishTutorial :
+        null;
+      if (closeFn) closeFn();
+      else top.style.display = "none";
+    }, 195);
+    return true;
+  }
+
+  document.addEventListener("keydown", (e) => {
+    if (e.code === "ShiftRight" && !e.repeat) {
+      bvRshiftSolo = true;
+      bvRshiftDownAt = Date.now();
+      return;
+    }
+    if (bvRshiftSolo && e.code !== "ShiftRight") {
+      bvRshiftSolo = false;
+    }
+    if (e.key === "Escape") {
+      if (document.getElementById("bv-settings-overlay")) {
+        e.preventDefault();
+        e.stopPropagation();
+        window.bvCloseSettingsOverlay();
+        return;
+      }
+      if (bvAnimatedCloseTopModal()) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }
+  }, true);
+
+  document.addEventListener("keyup", (e) => {
+    if (e.code === "ShiftRight") {
+      const elapsed = Date.now() - bvRshiftDownAt;
+      const shouldOpen = bvRshiftSolo && elapsed < 450;
+      bvRshiftSolo = false;
+      if (!shouldOpen) return;
+      const ae = document.activeElement;
+      if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.isContentEditable)) return;
+      if (typeof currentPage !== "undefined" && currentPage === "settings" && !bvInboxOpen && !bvSettingsOverlayOpen) return;
+      window.bvOpenSettingsOverlay();
+    }
+  }, true);
 
   document.addEventListener("DOMContentLoaded", () => {
     const content = document.getElementById("content");

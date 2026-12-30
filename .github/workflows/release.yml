@@ -74,10 +74,13 @@ jobs:
           releaseName: BonusVault ${{ github.ref_name }}
           includeUpdaterJson: true
           releaseBody: |
-            ## What's New in v1.0.6
-            - **Hover Effects settings:** New collapsible **Hover Effects** section inside **Settings → Appearance & Accent** with 11 individual toggles (Account & Portal Cards, Pending Bonuses & Bonuses Received cards, Upcoming Interventions, Transactions, Fee Tracker, Planned Transfers, Expected Bonuses, Bonus Planning, Account History & Re-eligibility, and Taxes list/Full View — preserving tax colors).
-            - **Transactions visual parity:** Wrapped the Transactions list in the same rounded card surface used on Fee Tracker while keeping green `$` amounts.
-            - **Tax Year card spacing:** Widened annual Tax Year summary cards and added proper header/row gaps so totals never crowd the label.
+            ## What's New in v1.0.7
+            - **Gap-free predictive hover spotlight:** Redesigned row hover effects across lists and Upcoming Interventions with an edge-to-edge rounded spotlight, status-matched glow colors on Taxes, smooth `95ms` row glide, subtle `30%` predictive next-row prefire with anti-flicker smoothing, and zero hover bounce.
+            - **Right Shift floating Settings popup & reverse animations:** Press **Right Shift** from anywhere to open Settings in a centered frosted-glass overlay without losing your place or form edits. Press **Escape** to return or close the topmost modal with a smooth reverse animation.
+            - **Duplicate actions & cleaner menus:** Added **Duplicate** to Transactions, Planned Transfers, and Fee Tracker menus (and Accounts). Clicking the same `⋯` menu button again now toggles it closed, and action hints now accurately say **Click** instead of **Double-click**.
+            - **Closing date defaults & UTC date fixes:** Account Closing Date now defaults to **Days after opening** (`195` days EWS-safe, with `60/90/120/180/195` presets and a manual date toggle). Fixed off-by-one-day UTC date display bugs across accounts, bonus planning, transfers, re-eligibility badges, and Upcoming Interventions.
+            - **Upcoming Interventions & Fee Tracker controls:** Added **Hide from Upcoming** (with Undo toast and **Show hidden** toggle), **Clear Fee Requirement** (with Undo) across Fee Tracker, Upcoming Interventions, and the edit modal, and gated **Dismiss Overdue Fee / Transfer** so it only appears on overdue items.
+            - **Bug fix:** Fixed a blank Bonus Planning table regression caused by a stray dataset reference during rendering.
 
             ## Downloads
             - **macOS (Apple Silicon / M1–M4):** `.dmg` (`aarch64`)

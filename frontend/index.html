@@ -506,7 +506,7 @@
               <div class="bv-acc-field"><label for="acc-bank">Bank / Institution</label><input id="acc-bank" placeholder="e.g., Chase" autocomplete="off" /></div>
               <div class="bv-acc-field"><label for="acc-type">Account Type</label><select id="acc-type"><option value="Checking">Checking</option><option value="Savings">Savings</option><option value="Other">Other</option></select></div>
               <div class="bv-acc-field"><label for="acc-status">Account Status</label><select id="acc-status"><option value="active">Active</option><option value="inactive">Inactive</option></select></div>
-              <div class="bv-acc-field"><label for="acc-openDate">Account Opened</label><input id="acc-openDate" type="date" onchange="updateReEligibleCalculated()" /></div>
+              <div class="bv-acc-field"><label for="acc-openDate">Account Opened</label><input id="acc-openDate" type="date" onchange="updateReEligibleCalculated();bvRecalcCloseDate()" /></div>
             </div>
             <hr class="bv-acc-rule" />
             <h3 class="bv-acc-subheading">Expected Bonus</h3>
@@ -562,9 +562,28 @@
           <div class="bv-acc-section-body">
             <div id="bv-acc-close-fields" class="bv-acc-group" hidden>
               <h4>Account Closing</h4>
+              <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;" role="radiogroup" aria-label="Planned close date mode">
+                <button type="button" class="btn btn-primary" id="bv-close-mode-days" onclick="bvSetCloseDateMode('days')" style="padding:7px 14px;font-size:12.5px;">Days after opening</button>
+                <button type="button" class="btn" id="bv-close-mode-manual" onclick="bvSetCloseDateMode('manual')" style="padding:7px 14px;font-size:12.5px;">Manual date</button>
+              </div>
+              <input type="hidden" id="acc-closeDateMode" value="days" />
+              <div id="bv-close-days-wrap" style="margin-bottom:12px;">
+                <div class="bv-acc-field" style="margin-bottom:8px;">
+                  <label for="acc-closeDays">Days after opening</label>
+                  <input id="acc-closeDays" type="number" min="1" max="3650" value="195" oninput="bvRecalcCloseDate()" placeholder="195" style="max-width:140px;" />
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+                  <button type="button" class="btn" style="padding:4px 10px;font-size:12px;" onclick="bvPickCloseDays(60)">60</button>
+                  <button type="button" class="btn" style="padding:4px 10px;font-size:12px;" onclick="bvPickCloseDays(90)">90</button>
+                  <button type="button" class="btn" style="padding:4px 10px;font-size:12px;" onclick="bvPickCloseDays(120)">120</button>
+                  <button type="button" class="btn" style="padding:4px 10px;font-size:12px;" onclick="bvPickCloseDays(180)">180</button>
+                  <button type="button" class="btn" style="padding:4px 10px;font-size:12px;border-color:var(--accent);" onclick="bvPickCloseDays(195)">195 (EWS safe)</button>
+                </div>
+                <div id="bv-close-calc-preview" style="font-size:12.5px;color:var(--muted);"></div>
+              </div>
               <div class="bv-acc-grid">
-                <div class="bv-acc-field"><label for="acc-closeDate">Planned Close Date</label><input id="acc-closeDate" type="date" /></div>
-                <div class="bv-acc-field"><label for="acc-actualCloseDate">Actual Close Date</label><input id="acc-actualCloseDate" type="date" /></div>
+                <div class="bv-acc-field" id="bv-close-manual-wrap" hidden><label for="acc-closeDate">Planned Close Date</label><input id="acc-closeDate" type="date" /></div>
+                <div class="bv-acc-field"><label for="acc-actualCloseDate">Actual Close Date <span style="font-weight:400;color:var(--muted);">(leave blank until actually closed)</span></label><input id="acc-actualCloseDate" type="date" /></div>
               </div>
             </div>
             <p class="bv-acc-help" id="bv-acc-no-close">Not planning a closure. You can still track re-eligibility below.</p>
@@ -736,10 +755,13 @@
         <textarea id="fee-notes" rows="4"></textarea>
 
         <div
-          style="display:flex; gap:12px; justify-content:flex-end; margin-top:24px;"
+          style="display:flex; gap:12px; justify-content:space-between; align-items:center; margin-top:24px; flex-wrap:wrap;"
         >
-          <button class="btn" onclick="closeFeeEditModal()">Cancel</button>
-          <button class="btn btn-primary" onclick="saveFeeEdit()">Save</button>
+          <button class="btn" type="button" style="color:#ff6b6b;border-color:rgba(239,68,68,0.4);" onclick="clearFeeEditRequirement()">Clear Requirement</button>
+          <div style="display:flex; gap:12px;">
+            <button class="btn" onclick="closeFeeEditModal()">Cancel</button>
+            <button class="btn btn-primary" onclick="saveFeeEdit()">Save</button>
+          </div>
         </div>
       </div>
     </div>
@@ -1199,7 +1221,7 @@ function renderExpectedBonuses(c) {
   }
 
   visibleAccounts.forEach(acc => {
-    const openDate = acc.openDate ? new Date(acc.openDate).toLocaleDateString() : '—';
+    const openDate = acc.openDate ? bvFormatLocalDate(acc.openDate) : '—';
     const expectedDate = acc.expectedBonusDate ? (acc.expectedBonusDate) : '—';
 
     const totalPackage = (parseFloat(acc.promoBonus) || 0) + 
@@ -1749,6 +1771,7 @@ function renderTransactions(c) {
     }
 
     const tr = document.createElement('tr');
+    tr.dataset.bvTxnId = txn.id;
     tr.style.cursor = 'pointer';
 
     tr.innerHTML = `
@@ -2029,6 +2052,7 @@ function newAccount() {
   document.getElementById('acc-title').textContent = 'New Account';
   clearAccForm();
   document.getElementById('acc-openDate').value = getLocalDateString();
+  if (typeof bvRecalcCloseDate === 'function') bvRecalcCloseDate();
   
   // Update button text
   document.getElementById('modal-save-btn').textContent = 'Save Account';
@@ -2090,6 +2114,8 @@ function saveAccount() {
     status: document.getElementById('acc-status').value,
     openDate: document.getElementById('acc-openDate').value,
     planToClose: closingEnabled,
+    closeDateMode: closingEnabled ? (document.getElementById('acc-closeDateMode')?.value || 'days') : 'days',
+    closeAfterDays: closingEnabled && (document.getElementById('acc-closeDateMode')?.value || 'days') === 'days' ? (parseInt(document.getElementById('acc-closeDays')?.value, 10) || null) : null,
     closeDate: closingEnabled ? document.getElementById('acc-closeDate').value : '',
     actualCloseDate: closingEnabled ? document.getElementById('acc-actualCloseDate').value : '',
     // Single amount for account planning; legacy breakdown is preserved server-side.
@@ -2168,6 +2194,7 @@ function newPlanningEntry() {
   document.getElementById('acc-title').textContent = 'New Bonus Plan';
   clearAccForm();
   document.getElementById('acc-openDate').value = getLocalDateString();
+  if (typeof bvRecalcCloseDate === 'function') bvRecalcCloseDate();
   
   // Update button text
   document.getElementById('modal-save-btn').textContent = 'Save Plan';
@@ -2289,9 +2316,9 @@ function renderBonusPlanning(c) {
       <td>${docLink}</td>
       <td><strong>${plan.bank || '—'}</strong></td>
       <td>$${(plan.bonusAmount || 0).toLocaleString()}</td>
-      <td>${plan.openDate ? new Date(plan.openDate).toLocaleDateString() : '—'}</td>
+      <td>${plan.openDate ? bvFormatLocalDate(plan.openDate) : '—'}</td>
       <td>${plan.keepOpenDays || '—'}</td>
-      <td>${plan.closeDate ? new Date(plan.closeDate).toLocaleDateString() : '—'}</td>
+      <td>${plan.closeDate ? bvFormatLocalDate(plan.closeDate) : '—'}</td>
       <td>${plan.reEligibleWaitDays || '—'}</td>
       <td>${plan.usesChexSystems ? 'Yes' : 'No'}</td>
       <td>${plan.usesEWS ? 'Yes' : 'No'}</td>
@@ -2353,6 +2380,11 @@ function populateAccountForm(data) {
   document.getElementById('acc-status').value = data.status || 'active';
   document.getElementById('acc-openDate').value = data.openDate || '';
   document.getElementById('acc-closeDate').value = data.closeDate || '';
+  const _cdMode = data.closeDateMode ? data.closeDateMode : (data.closeDate ? 'manual' : 'days');
+  const _cdDays = data.closeAfterDays != null ? data.closeAfterDays : (_cdMode === 'days' ? 195 : '');
+  const _cdDaysEl = document.getElementById('acc-closeDays');
+  if (_cdDaysEl) _cdDaysEl.value = _cdDays;
+  if (typeof bvSetCloseDateMode === 'function') bvSetCloseDateMode(_cdMode);
   document.getElementById('acc-actualCloseDate').value = data.actualCloseDate || '';
   
   document.getElementById('acc-bonus-amount').value = bvAccountPackageAmount(data) || '';
@@ -2442,6 +2474,50 @@ function updateReEligibleCalculated() {
   display.textContent=`→ Re-eligible on: ${date.toLocaleDateString('en-US')}`;
 }
 
+function bvSetCloseDateMode(mode){
+  const m = mode === 'manual' ? 'manual' : 'days';
+  const modeEl = document.getElementById('acc-closeDateMode');
+  if (modeEl) modeEl.value = m;
+  const daysBtn = document.getElementById('bv-close-mode-days');
+  const manBtn = document.getElementById('bv-close-mode-manual');
+  if (daysBtn) daysBtn.classList.toggle('btn-primary', m === 'days');
+  if (manBtn) manBtn.classList.toggle('btn-primary', m === 'manual');
+  const daysWrap = document.getElementById('bv-close-days-wrap');
+  const manWrap = document.getElementById('bv-close-manual-wrap');
+  if (daysWrap) daysWrap.hidden = m !== 'days';
+  if (manWrap) manWrap.hidden = m !== 'manual';
+  if (m === 'days') bvRecalcCloseDate();
+}
+function bvPickCloseDays(n){
+  const el = document.getElementById('acc-closeDays');
+  if (el) el.value = String(n);
+  bvSetCloseDateMode('days');
+}
+function bvRecalcCloseDate(){
+  const modeEl = document.getElementById('acc-closeDateMode');
+  if (modeEl && modeEl.value !== 'days') return;
+  const openVal = (document.getElementById('acc-openDate')?.value || '').trim();
+  const days = parseInt(document.getElementById('acc-closeDays')?.value, 10);
+  const prev = document.getElementById('bv-close-calc-preview');
+  const closeEl = document.getElementById('acc-closeDate');
+  if (!openVal || !Number.isFinite(days) || days < 1) {
+    if (prev) prev.textContent = openVal ? 'Enter a positive number of days to calculate the close date.' : 'Set Account Opened date above to calculate the close date.';
+    if (!openVal && closeEl) closeEl.value = '';
+    return;
+  }
+  const parts = openVal.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(isNaN)) return;
+  const d = new Date(parts[0], parts[1] - 1, parts[2]);
+  d.setDate(d.getDate() + days);
+  const y = d.getFullYear(), mo = String(d.getMonth() + 1).padStart(2, '0'), da = String(d.getDate()).padStart(2, '0');
+  const iso = `${y}-${mo}-${da}`;
+  if (closeEl) closeEl.value = iso;
+  if (prev) {
+    const nice = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    prev.textContent = `Calculated close date: ${nice} (${days} days after opening)`;
+  }
+}
+
 function populateAccountFormFromPlan(plan) {
   populateAccountForm(plan); // reuse the same function
 }
@@ -2493,6 +2569,8 @@ function deleteCurrentItem() {
         document.getElementById('acc-status').value = 'active';
         document.getElementById('acc-openDate').value = '';
         document.getElementById('acc-closeDate').value = '';
+        if (document.getElementById('acc-closeDays')) document.getElementById('acc-closeDays').value = '195';
+        if (typeof bvSetCloseDateMode === 'function') bvSetCloseDateMode('days');
         document.getElementById('acc-actualCloseDate').value = '';
         document.getElementById('acc-bonusReceived').checked = false;
         document.getElementById('acc-ddRequired').value = '';
@@ -2791,7 +2869,7 @@ function getNextDeadline(mt) {
   }
 
   if (!rangeStr) {
-    return mt.endDate ? new Date(mt.endDate).toLocaleDateString() : 'N/A';
+    return mt.endDate ? bvFormatLocalDate(mt.endDate) : 'N/A';
   }
 
   let baseDay = null;
@@ -2894,8 +2972,11 @@ function getLastMissedDeadline(mt) {
   // Also check the receiving account's open date
   const toAccount = accounts.find(a => a.id === mt.to);
   if (toAccount && toAccount.openDate) {
-    const accountOpenDate = new Date(toAccount.openDate);
-    if (accountOpenDate > effectiveStartDate) {
+    const _op = String(toAccount.openDate).trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const accountOpenDate = _op
+      ? new Date(Number(_op[1]), Number(_op[2]) - 1, Number(_op[3]))
+      : new Date(toAccount.openDate);
+    if (!isNaN(accountOpenDate.getTime()) && accountOpenDate > effectiveStartDate) {
       effectiveStartDate = accountOpenDate;
     }
   }
@@ -3060,6 +3141,7 @@ function renderMonthlyTransfers(c) {
 
       const nextDeadline = getNextDeadline(mt);
 
+      tr.dataset.bvTransferId = mt.id;
       tr.innerHTML = `
         <td>${mt.category || 'Other'}</td>
         <td>${mt.from} → ${mt.toName || mt.to}</td>
@@ -3197,6 +3279,15 @@ function isFeeOverdue(acc) {
 
       // === UPCOMING INTERVENTIONS HELPERS ===
 
+      function bvFormatLocalDate(dateStr) {
+        if (!dateStr) return '—';
+        const s = String(dateStr).trim();
+        const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toLocaleDateString();
+        const d = new Date(s);
+        return isNaN(d.getTime()) ? s : d.toLocaleDateString();
+      }
+
       function getDaysUntil(dateStr) {
         if (!dateStr) return NaN;
 
@@ -3305,7 +3396,7 @@ if (mt.satisfied) return; // Current cycle completed.
             interventions.push({
               type: 'Account Close',
               name: acc.accountName,
-              dueDate: new Date(acc.closeDate).toLocaleDateString(),
+              dueDate: bvFormatLocalDate(acc.closeDate),
               daysUntil,
               isOverdue,
               accountId: acc.id
@@ -3536,6 +3627,15 @@ function saveMonthlyTransfer() {
         document.getElementById('fee-edit-modal').style.display = 'none';
       }
 
+      function clearFeeEditRequirement() {
+        const acc = accounts.find(a => a.id === currentEditId);
+        if (!acc) return;
+        closeFeeEditModal();
+        if (typeof window.bvClearFeeRequirement === 'function') {
+          window.bvClearFeeRequirement(acc);
+        }
+      }
+
       function checkSatisfaction() {
         showToast('Checking satisfaction...');
         // TODO: Add real matching logic here later
@@ -3676,7 +3776,13 @@ function bvDrawIncome(){
  const dupeGroups=new Map();bvIncomeRows.forEach(x=>{const key=bvIncomeDuplicateKey(x);if(!key)return;dupeGroups.set(key,(dupeGroups.get(key)||0)+1);});
  if(!arr.length){tbody.innerHTML='<tr><td colspan="15">No income entries for these filters.</td></tr>';return;}
  arr.forEach(e=>{
-  const tr=document.createElement('tr');tr.style.cursor='pointer';tr.title='Click anywhere in the row to edit this income event';tr.onclick=()=>bvIncomeEdit(e.id);tr.onmouseenter=()=>tr.style.outline='1px solid var(--accent)';tr.onmouseleave=()=>tr.style.outline='none';tr.style.background=e.status==='Received'?'rgba(33,185,105,.12)':e.status==='Expected'?'rgba(240,183,36,.10)':'rgba(150,150,150,.06)';
+  const tr=document.createElement('tr');
+  tr.style.cursor='pointer';
+  tr.onclick=()=>bvIncomeEdit(e.id);
+  const _stKey=e.status==='Received'?'received':e.status==='Expected'?'expected':e.status==='Not Received'?'missed':'unknown';
+  tr.dataset.bvStatus=_stKey;
+  tr.classList.add('bv-status-'+_stKey);
+  tr.style.background=e.status==='Received'?'rgba(34,197,94,.11)':e.status==='Expected'?'rgba(245,158,11,.11)':e.status==='Not Received'?'rgba(239,68,68,.10)':'rgba(148,163,184,.07)';
   const name=accounts.find(a=>a.id===e.accountId)?.accountName || (portalOffers.find(p=>p.id===e.accountId)?('🎁 '+portalOffers.find(p=>p.id===e.accountId).portal+' — '+portalOffers.find(p=>p.id===e.accountId).bankOffer):(e.accountId?'Unmatched account ID':'—'));
   [e.receivedDate||'—',e.expectedDate||'—',e.bank,name,e.transactionId||'—',e.origin||'Origin unknown',(dupeGroups.get(bvIncomeDuplicateKey(e))||0)>1?'Review · similar event':'—',e.category,bvMoney(e.amount),e.status,String(e.taxYear||'—'),e.taxForm,bvMoney(e.countedIncome),e.notes||'—'].forEach(v=>{const td=document.createElement('td');td.textContent=v;tr.appendChild(td);});
   const td=document.createElement('td');const edit=document.createElement('button');edit.className='btn';edit.style.cssText='padding:5px 10px;background:var(--accent);color:black';edit.textContent='Edit';edit.onclick=ev=>{ev.stopPropagation();bvIncomeEdit(e.id);};td.appendChild(edit);const duplicate=document.createElement('button');duplicate.className='btn';duplicate.textContent='Duplicate';duplicate.style.cssText='padding:5px 10px;background:#284a67;color:white;margin-left:6px';duplicate.onclick=ev=>{ev.stopPropagation();bvIncomeDuplicate(e.id);};td.appendChild(duplicate);const del=document.createElement('button');del.className='btn';del.textContent='Delete';del.style.cssText='padding:5px 10px;background:#6b2525;color:white;margin-left:6px';del.onclick=ev=>{ev.stopPropagation();bvIncomeDelete(e.id);};td.appendChild(del);tr.appendChild(td);tbody.appendChild(tr);
