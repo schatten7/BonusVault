@@ -67,11 +67,11 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           projectPath: ./src-tauri
           tagName: ${{ github.ref_name }}
           releaseName: BonusVault ${{ github.ref_name }}
+          includeUpdaterJson: true
           releaseBody: |
             ## Downloads
             - **macOS (Apple Silicon / M1–M4):** `.dmg` (`aarch64`)
@@ -79,7 +79,7 @@ jobs:
             - **Windows (64-bit):** `.msi` or `-setup.exe`
             - **Linux (64-bit):** `.AppImage` or `.deb`
 
-            > **Note:** These v1 builds are unsigned (OS code signing). In-app auto-updating is enabled starting with **v1.0.4** using Tauri's Ed25519 updater signature.
+            > **Note:** These v1 builds are unsigned (OS code signing). In-app auto-updating is enabled starting with **v1.0.4** using Tauri's post-quantum SLH-DSA-SHA2-128s (minisign2) updater signature.
             > - **macOS:** After dragging **BonusVault.app** into **Applications**, open the **Terminal** app, paste the command below, and press **Return**:
             >   ```bash
             >   xattr -cr /Applications/BonusVault.app
