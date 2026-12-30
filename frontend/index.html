@@ -944,8 +944,8 @@ function renderDashboard(c) {
       <div class="account-grid" id="dash-portal-grid"></div>
     </div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px;margin-bottom:20px">
-      <div class="card"><h3>Pending Bonuses</h3><div class="stat">${bvMoney(pendingTotal)}</div><p style="font-size:12px;color:var(--muted);margin-top:6px">Bank + portal offers</p></div>
-      <div class="card"><h3>Bonuses Received</h3><div class="stat">${bvMoney(receivedTotal)}</div><p style="font-size:12px;color:var(--muted);margin-top:6px">Bank + portal offers · not tax totals</p></div>
+      <div class="card" id="bv-dash-pending-card"><h3>Pending Bonuses</h3><div class="stat">${bvMoney(pendingTotal)}</div><p style="font-size:12px;color:var(--muted);margin-top:6px">Bank + portal offers</p></div>
+      <div class="card" id="bv-dash-received-card"><h3>Bonuses Received</h3><div class="stat">${bvMoney(receivedTotal)}</div><p style="font-size:12px;color:var(--muted);margin-top:6px">Bank + portal offers · not tax totals</p></div>
     </div>
     <div class="card" id="upcoming-interventions-card">
       <h3>Upcoming Interventions</h3>
@@ -1723,7 +1723,7 @@ function pullAccountHistory(){
 
 function renderTransactions(c) {
   let html = `<div class="header"><div class="page-title">Transactions</div><button class="btn btn-primary" onclick="newTransaction()">+ New Transaction</button></div>`;
-  html += `<table><thead><tr><th>Date</th><th>Account</th><th>Type</th><th>Amount</th><th>Notes</th><th>Actions</th></tr></thead><tbody id="txn-body"></tbody></table>`;
+  html += `<div class="card"><table><thead><tr><th>Date</th><th>Account</th><th>Type</th><th>Amount</th><th>Notes</th><th>Actions</th></tr></thead><tbody id="txn-body"></tbody></table></div>`;
   c.innerHTML = html;
 
   const tbody = document.getElementById('txn-body');

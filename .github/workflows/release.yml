@@ -74,12 +74,10 @@ jobs:
           releaseName: BonusVault ${{ github.ref_name }}
           includeUpdaterJson: true
           releaseBody: |
-            ## What's New in v1.0.5
-            - **First-run tutorial fixed & updated:** Shows automatically right after the Setup Wizard on fresh installs, and all 6 steps now reflect profiles, cloud sync folders, Excel (`.xlsx`), calendars, `BonusVault Share.shortcut`, and auto-updates.
-            - **Update preference control:** Choose **Automatic (Recommended)** or **Manual Only** on startup (with a confirmation explaining why automatic checks are recommended) and toggle anytime in **Settings → App Updates**.
-            - **Cleaned up legacy wording:** Replaced remaining "Google Sheets" / "Website Name" labels with local `.xlsx` / "App Name" wording.
-            - **Settings version badge:** Displays the current version number in the **Settings** header only.
-            - **Auto-updater live test:** First release designed to test in-app **v1.0.4 → v1.0.5** auto-updating!
+            ## What's New in v1.0.6
+            - **Hover Effects settings:** New collapsible **Hover Effects** section inside **Settings → Appearance & Accent** with 11 individual toggles (Account & Portal Cards, Pending Bonuses & Bonuses Received cards, Upcoming Interventions, Transactions, Fee Tracker, Planned Transfers, Expected Bonuses, Bonus Planning, Account History & Re-eligibility, and Taxes list/Full View — preserving tax colors).
+            - **Transactions visual parity:** Wrapped the Transactions list in the same rounded card surface used on Fee Tracker while keeping green `$` amounts.
+            - **Tax Year card spacing:** Widened annual Tax Year summary cards and added proper header/row gaps so totals never crowd the label.
 
             ## Downloads
             - **macOS (Apple Silicon / M1–M4):** `.dmg` (`aarch64`)

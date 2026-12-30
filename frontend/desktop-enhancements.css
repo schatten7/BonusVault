@@ -789,8 +789,8 @@ tr.bv-dt-detail-row td {
    ============================================================================ */
 .bv-tax-summary-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 14px;
   margin-bottom: 14px;
 }
 
@@ -798,13 +798,15 @@ tr.bv-dt-detail-row td {
   background: var(--surface);
   border: 1px solid var(--bv-border);
   border-radius: 14px;
-  padding: 15px 17px;
+  padding: 16px 18px;
 }
 
 .bv-tax-year-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 14px;
   margin-bottom: 10px;
   padding-bottom: 8px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
@@ -814,6 +816,7 @@ tr.bv-dt-detail-row td {
   font-size: 15px;
   font-weight: 700;
   color: var(--text);
+  white-space: nowrap;
 }
 
 .bv-tax-year-total {
@@ -821,18 +824,20 @@ tr.bv-dt-detail-row td {
   font-weight: 700;
   color: var(--accent);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .bv-tax-year-rows {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
   font-size: 12.5px;
 }
 
 .bv-tax-year-row {
   display: flex;
   justify-content: space-between;
+  gap: 12px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
@@ -1416,11 +1421,11 @@ tr.bv-dt-detail-row td {
 }
 
 /* 3. Cursor-tracking subtle border spotlight on cards */
-.account-card, .bv-full-card, .bv-tax-year-card {
+.account-card, .bv-full-card, .bv-tax-year-card, #bv-dash-pending-card, #bv-dash-received-card {
   position: relative;
   overflow: hidden;
 }
-.account-card::before, .bv-full-card::before, .bv-tax-year-card::before {
+.account-card::before, .bv-full-card::before, .bv-tax-year-card::before, #bv-dash-pending-card::before, #bv-dash-received-card::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -1430,8 +1435,54 @@ tr.bv-dt-detail-row td {
   pointer-events: none;
   transition: opacity 0.3s ease;
 }
-.account-card:hover::before, .bv-full-card:hover::before, .bv-tax-year-card:hover::before {
+:root:not([data-bv-fx-accounts="off"]) .account-card:hover::before,
+:root:not([data-bv-fx-taxes="off"]) .bv-full-card:hover::before,
+:root:not([data-bv-fx-taxes="off"]) .bv-tax-year-card:hover::before,
+:root:not([data-bv-fx-pending="off"]) #bv-dash-pending-card:hover::before,
+:root:not([data-bv-fx-received="off"]) #bv-dash-received-card:hover::before {
   opacity: 1;
+}
+:root[data-bv-fx-accounts="off"] .account-card:hover {
+  transform: none !important;
+  box-shadow: none !important;
+}
+:root:not([data-bv-fx-pending="off"]) #bv-dash-pending-card,
+:root:not([data-bv-fx-received="off"]) #bv-dash-received-card {
+  transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.24s ease, box-shadow 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+:root:not([data-bv-fx-pending="off"]) #bv-dash-pending-card:hover,
+:root:not([data-bv-fx-received="off"]) #bv-dash-received-card:hover {
+  transform: translateY(-3px);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--bv-border));
+}
+:root:not([data-bv-fx-taxes="off"]) .bv-full-card:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--bv-border));
+}
+/* List-row hover spotlight (keeps existing tax/status text colors untouched) */
+:root:not([data-bv-fx-interventions="off"]) #upcoming-interventions-card .intervention-item:hover {
+  background-image: radial-gradient(280px circle at var(--mx, 50%) var(--my, 50%), color-mix(in srgb, var(--accent) 14%, transparent), transparent 70%);
+  transform: translateX(3px);
+  transition: transform 0.18s ease, background-image 0.2s ease;
+}
+:root:not([data-bv-fx-transactions="off"]) #content[data-bv-page="transactions"] table tbody tr:not(.bv-dt-detail-row):hover td,
+:root:not([data-bv-fx-fees="off"]) #content[data-bv-page="fees"] table tbody tr:not(.bv-dt-detail-row):hover td,
+:root:not([data-bv-fx-transfers="off"]) #content[data-bv-page="transfers"] table tbody tr:not(.bv-dt-detail-row):hover td,
+:root:not([data-bv-fx-expected="off"]) #content[data-bv-page="expected-bonuses"] table tbody tr:not(.bv-dt-detail-row):hover td,
+:root:not([data-bv-fx-planning="off"]) #content[data-bv-page="planning"] table tbody tr:not(.bv-dt-detail-row):hover td,
+:root:not([data-bv-fx-reeligibility="off"]) #content[data-bv-page="reeligibility"] table tbody tr:not(.bv-dt-detail-row):hover td,
+:root:not([data-bv-fx-taxes="off"]) #content[data-bv-page="taxes"] table tbody tr:not(.bv-dt-detail-row):hover td {
+  background-color: color-mix(in srgb, var(--accent) 7%, var(--surface)) !important;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--accent) 22%, transparent), inset 0 -1px 0 color-mix(in srgb, var(--accent) 22%, transparent);
+}
+#content[data-bv-page="transactions"] table tbody tr td,
+#content[data-bv-page="fees"] table tbody tr td,
+#content[data-bv-page="transfers"] table tbody tr td,
+#content[data-bv-page="expected-bonuses"] table tbody tr td,
+#content[data-bv-page="planning"] table tbody tr td,
+#content[data-bv-page="reeligibility"] table tbody tr td,
+#content[data-bv-page="taxes"] table tbody tr td {
+  transition: background-color 0.18s ease, box-shadow 0.18s ease;
 }
 
 /* Visually distinguish Inactive account cards on the Accounts page */

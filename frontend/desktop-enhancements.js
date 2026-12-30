@@ -2394,6 +2394,7 @@
 
     appearanceCard.appendChild(panel);
     applyCardScale(bvCardScale);
+    injectHoverEffectsSettings(appearanceCard);
     injectStorageFoldersSettings();
     injectSyncSettings();
     injectCalendarSettings();
@@ -3312,15 +3313,103 @@
   }
 
   let bvSpotlightBound = false;
+  const BV_FX_KEYS = [
+    ["accounts", "Account & Portal Cards"],
+    ["pending", "Dashboard: Pending Bonuses Card"],
+    ["received", "Dashboard: Bonuses Received Card"],
+    ["interventions", "Dashboard: Upcoming Interventions List"],
+    ["transactions", "Transactions List"],
+    ["fees", "Fee Tracker List"],
+    ["transfers", "Planned Transfers List"],
+    ["expected", "Expected Bonuses List"],
+    ["planning", "Bonus Planning List"],
+    ["reeligibility", "Account History & Re-eligibility List"],
+    ["taxes", "Taxes List & Full View Cards (keeps tax colors)"],
+  ];
+
+  function loadHoverEffects() {
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem("bvHoverEffects") || "{}") || {}; } catch (_) {}
+    const out = {};
+    BV_FX_KEYS.forEach(([k]) => { out[k] = saved[k] !== false; });
+    return out;
+  }
+
+  function applyHoverEffects(fx) {
+    const state = fx || loadHoverEffects();
+    BV_FX_KEYS.forEach(([k]) => {
+      document.documentElement.setAttribute(`data-bv-fx-${k}`, state[k] === false ? "off" : "on");
+    });
+  }
+
+  function saveHoverEffects(fx) {
+    try { localStorage.setItem("bvHoverEffects", JSON.stringify(fx)); } catch (_) {}
+    applyHoverEffects(fx);
+  }
+
+  function injectHoverEffectsSettings(appearanceCard) {
+    if (!appearanceCard || document.getElementById("bv-fx-settings")) return;
+    const det = document.createElement("details");
+    det.id = "bv-fx-settings";
+    det.className = "bv-settings-details";
+    det.style.margin = "16px 24px 20px";
+    const fx = loadHoverEffects();
+    det.innerHTML = `
+      <summary>Hover Effects (${BV_FX_KEYS.filter(([k]) => fx[k]).length}/${BV_FX_KEYS.length} enabled)</summary>
+      <div class="bv-settings-detail-content">
+        <p class="bv-settings-hint" style="margin:0 0 12px;">Choose which cards and list rows show spotlight and highlight effects when hovered.</p>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px;">
+          ${BV_FX_KEYS.map(([k, label]) => `
+            <label class="bv-settings-check">
+              <input type="checkbox" data-bv-fx-key="${esc(k)}" ${fx[k] ? "checked" : ""} /><span>${esc(label)}</span>
+            </label>
+          `).join("")}
+        </div>
+        <div class="bv-settings-inline" style="margin-top:14px;gap:8px;">
+          <button type="button" class="btn" id="bv-fx-all">Enable All</button>
+          <button type="button" class="btn" id="bv-fx-none">Disable All</button>
+        </div>
+      </div>
+    `;
+    const summary = det.querySelector("summary");
+    const syncSummary = (cur) => {
+      summary.textContent = `Hover Effects (${BV_FX_KEYS.filter(([k]) => cur[k]).length}/${BV_FX_KEYS.length} enabled)`;
+    };
+    det.querySelectorAll("[data-bv-fx-key]").forEach((cb) => {
+      cb.onchange = () => {
+        const cur = loadHoverEffects();
+        cur[cb.dataset.bvFxKey] = cb.checked;
+        saveHoverEffects(cur);
+        syncSummary(cur);
+      };
+    });
+    det.querySelector("#bv-fx-all").onclick = () => {
+      const cur = {};
+      BV_FX_KEYS.forEach(([k]) => { cur[k] = true; });
+      saveHoverEffects(cur);
+      det.querySelectorAll("[data-bv-fx-key]").forEach((cb) => { cb.checked = true; });
+      syncSummary(cur);
+    };
+    det.querySelector("#bv-fx-none").onclick = () => {
+      const cur = {};
+      BV_FX_KEYS.forEach(([k]) => { cur[k] = false; });
+      saveHoverEffects(cur);
+      det.querySelectorAll("[data-bv-fx-key]").forEach((cb) => { cb.checked = false; });
+      syncSummary(cur);
+    };
+    appearanceCard.appendChild(det);
+  }
+
   function bvBindCardSpotlight() {
     if (bvSpotlightBound) return;
     bvSpotlightBound = true;
+    applyHoverEffects();
     let rafId = 0;
     let pendingCard = null;
     let pendingX = 0;
     let pendingY = 0;
     document.addEventListener("pointermove", (e) => {
-      const card = e.target && e.target.closest && e.target.closest(".account-card, .bv-full-card, .bv-tax-year-card");
+      const card = e.target && e.target.closest && e.target.closest(".account-card, .bv-full-card, .bv-tax-year-card, #bv-dash-pending-card, #bv-dash-received-card, #upcoming-interventions-card .intervention-item");
       if (!card) return;
       pendingCard = card;
       pendingX = e.clientX;
@@ -3444,6 +3533,8 @@
     if (bvObserver) bvObserver.disconnect();
     try {
       const page = activePage();
+      const contentEl = document.getElementById("content");
+      if (contentEl) contentEl.dataset.bvPage = page;
       const pageChanged = bvLastPage !== null && page !== bvLastPage;
       if (pageChanged) {
         bvCleanupStalePageArtifacts(page);
