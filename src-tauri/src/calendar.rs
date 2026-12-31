@@ -232,8 +232,11 @@ pub fn collect_events(store: &Value, profile_prefix: Option<&str>) -> Vec<Calend
                 }
             }
 
-            let fee_req = as_f64(acc, "feeRequirement");
-            if fee_req > 0.0
+            let fee_req_str = as_str(acc, "feeRequirement").trim().to_string();
+            let has_fee_req = !fee_req_str.is_empty()
+                && fee_req_str != "0"
+                && !fee_req_str.eq_ignore_ascii_case("none");
+            if has_fee_req
                 && !as_bool(acc, "feeSatisfied")
                 && !as_bool(acc, "feeManuallySatisfied")
                 && !as_bool(acc, "feeOverdueDismissed")
@@ -243,17 +246,28 @@ pub fn collect_events(store: &Value, profile_prefix: Option<&str>) -> Vec<Calend
                         let f = as_str(acc, "feeFrequency");
                         if f.is_empty() { "monthly" } else { f }
                     };
+                    let fee_label = match crate::logic::parse_pure_amount(&fee_req_str) {
+                        Some(amt) => fmt_money0(amt),
+                        None => fee_req_str.clone(),
+                    };
+                    let note_body = match crate::logic::parse_pure_amount(&fee_req_str) {
+                        Some(amt) => format!(
+                            "Deposit/activity requirement of ${amt:.2} to waive fee on {name} ({freq}, day {}).",
+                            as_str(acc, "feeRange")
+                        ),
+                        None => format!(
+                            "Fee requirement \"{fee_req_str}\" on {name} ({freq}, day {}).",
+                            as_str(acc, "feeRange")
+                        ),
+                    };
                     events.push(make_event(
                         format!("bv-fee-{acc_id}-{}", cycle.due.format("%Y-%m-%d")),
                         cycle.due,
                         format_title(
                             profile_prefix,
-                            format!("Waive Fee: {display_name} ({})", fmt_money0(fee_req)),
+                            format!("Waive Fee: {display_name} ({fee_label})"),
                         ),
-                        format!(
-                            "Deposit/activity requirement of ${fee_req:.2} to waive fee on {name} ({freq}, day {}).",
-                            as_str(acc, "feeRange")
-                        ),
+                        note_body,
                         "Fee",
                     ));
                 }

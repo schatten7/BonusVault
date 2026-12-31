@@ -24,10 +24,61 @@ pub fn parse_day(val: &str) -> Option<NaiveDate> {
             return Some(d);
         }
     }
+    // Support single-digit M/D/YYYY (e.g. "7/1/2026")
+    let date_part = s.split(' ').next().unwrap_or(s);
+    if date_part.contains('/') {
+        let parts: Vec<&str> = date_part.split('/').collect();
+        if parts.len() == 3 {
+            if let (Ok(m), Ok(d), Ok(y)) = (
+                parts[0].trim().parse::<u32>(),
+                parts[1].trim().parse::<u32>(),
+                parts[2].trim().parse::<i32>(),
+            ) {
+                if let Some(nd) = NaiveDate::from_ymd_opt(y, m, d) {
+                    return Some(nd);
+                }
+            }
+        }
+    }
     if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(s) {
         return Some(dt.date_naive());
     }
     None
+}
+
+/// Strictly parse a pure numeric deposit/fee requirement (e.g. "250", "$1,500.00").
+/// Returns None for descriptive text like "Waive 15 efe" or "Maintain $1,500 balance"
+/// so random deposits never falsely auto-satisfy non-deposit rules.
+pub fn parse_pure_amount(raw: &str) -> Option<f64> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let cleaned = s.trim_start_matches('$').replace(',', "").trim().to_string();
+    if cleaned.is_empty() {
+        return None;
+    }
+    if !cleaned
+        .chars()
+        .all(|c| c.is_ascii_digit() || c == '.')
+    {
+        return None;
+    }
+    let v = cleaned.parse::<f64>().ok()?;
+    if v > 0.0 { Some(v) } else { None }
+}
+
+/// Extract the first positive day number from strings like "15", "1-5", "1–5", "day 15", "15th".
+fn parse_first_day_num(rng: &str) -> u32 {
+    let mut buf = String::new();
+    for ch in rng.chars() {
+        if ch.is_ascii_digit() {
+            buf.push(ch);
+        } else if !buf.is_empty() {
+            break;
+        }
+    }
+    buf.parse::<u32>().unwrap_or(1).clamp(1, 31)
 }
 
 pub fn days_in_month(year: i32, month: u32) -> u32 {
@@ -182,12 +233,7 @@ pub fn bv_cycle(entry: &Value, is_fee: bool, today: NaiveDate) -> Option<Cycle> 
     if rng.is_empty() {
         return None;
     }
-    let day_num: u32 = rng
-        .split('-')
-        .next()
-        .and_then(|p| p.trim().parse::<u32>().ok())
-        .unwrap_or(1)
-        .clamp(1, 31);
+    let day_num: u32 = parse_first_day_num(rng);
 
     if freq == "monthly" {
         let mut due = month_day(today.year(), today.month(), day_num);
@@ -317,8 +363,10 @@ pub fn check_auto_satisfaction_on(store: &mut Value, today: NaiveDate) {
             // Fee waiver satisfaction (active accounts only)
             if as_str(acc, "status") == "active" {
                 let cycle = bv_cycle(acc, true, today);
-                let req = as_f64(acc, "feeRequirement");
-                if let (Some(cycle), true) = (cycle, req > 0.0) {
+                let req_str = as_str(acc, "feeRequirement").trim().to_string();
+                let req_num = parse_pure_amount(&req_str);
+                let acc_id = as_str(acc, "id").to_string();
+                if let Some(cycle) = cycle {
                     let manual = bv_current_manual(
                         acc,
                         &cycle,
@@ -326,8 +374,12 @@ pub fn check_auto_satisfaction_on(store: &mut Value, today: NaiveDate) {
                         "feeSatisfiedDate",
                         "feeSatisfiedPeriod",
                     );
-                    let acc_id = as_str(acc, "id").to_string();
-                    let auto = amount_in_cycle(&acc_id, false, &cycle) >= req;
+                    // Only auto-satisfy via deposits when feeRequirement is a pure numeric dollar amount.
+                    // Descriptive text rules (e.g. "Waive 15 efe") respect manual satisfaction strictly.
+                    let auto = match req_num {
+                        Some(req) => amount_in_cycle(&acc_id, false, &cycle) >= req,
+                        None => false,
+                    };
                     if let Some(m) = acc.as_object_mut() {
                         m.insert("feeSatisfied".to_string(), Value::Bool(manual || auto));
                         if manual {
@@ -359,7 +411,19 @@ pub fn check_auto_satisfaction_on(store: &mut Value, today: NaiveDate) {
                         }
                     }
                 } else if let Some(m) = acc.as_object_mut() {
-                    m.insert("feeSatisfied".to_string(), Value::Bool(false));
+                    // No recurring cycle/range configured: never clobber an explicit manual checkmark!
+                    let manual = as_bool(&Value::Object(m.clone()), "feeManuallySatisfied");
+                    m.insert("feeSatisfied".to_string(), Value::Bool(manual));
+                    if manual {
+                        let has_date = m
+                            .get("feeSatisfiedDate")
+                            .and_then(|x| x.as_str())
+                            .map(|s| !s.is_empty())
+                            .unwrap_or(false);
+                        if !has_date {
+                            m.insert("feeSatisfiedDate".to_string(), Value::String(today_str.clone()));
+                        }
+                    }
                 }
             }
 
@@ -422,28 +486,38 @@ pub fn check_auto_satisfaction_on(store: &mut Value, today: NaiveDate) {
             let cycle = bv_cycle(tr, false, today);
             let amt = as_f64(tr, "amount");
             let Some(cycle) = cycle else {
+                // No cycle/date configured yet: never clobber an explicit manual checkmark!
+                let manual = as_bool(tr, "manuallySatisfied");
                 if let Some(m) = tr.as_object_mut() {
-                    m.insert("satisfied".to_string(), Value::Bool(false));
+                    m.insert("satisfied".to_string(), Value::Bool(manual));
+                    if manual {
+                        let has_date = m
+                            .get("satisfiedDate")
+                            .and_then(|x| x.as_str())
+                            .map(|s| !s.is_empty())
+                            .unwrap_or(false);
+                        if !has_date {
+                            m.insert("satisfiedDate".to_string(), Value::String(today_str.clone()));
+                        }
+                    }
                 }
                 continue;
             };
-            if amt <= 0.0 || cycle.start > today {
-                if let Some(m) = tr.as_object_mut() {
-                    m.insert("satisfied".to_string(), Value::Bool(false));
-                }
-                continue;
-            }
             let manual = bv_current_manual(
                 tr,
                 &cycle,
                 "manuallySatisfied",
                 "satisfiedDate",
                 "satisfiedPeriod",
-            );
+            ) || as_bool(tr, "manuallySatisfied") && cycle.start > today;
             let cat = as_str(tr, "category");
             let is_dd = matches!(cat, "Direct Deposit" | "Direct Deposit - Bonus");
             let to_id = as_str(tr, "to").to_string();
-            let auto = amount_in_cycle(&to_id, is_dd, &cycle) >= amt;
+            let auto = if amt > 0.0 && cycle.start <= today {
+                amount_in_cycle(&to_id, is_dd, &cycle) >= amt
+            } else {
+                false
+            };
             if let Some(m) = tr.as_object_mut() {
                 m.insert("satisfied".to_string(), Value::Bool(manual || auto));
                 if manual {
@@ -562,5 +636,85 @@ mod tests {
         check_auto_satisfaction_on(&mut store, today);
         assert_eq!(store["accounts"][0]["feeSatisfied"], true);
         assert_ne!(store["accounts"][0]["directDepositSatisfied"], true);
+    }
+
+    #[test]
+    fn text_fee_requirement_preserves_manual_and_ignores_auto() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 30).unwrap();
+        let mut store = json!({
+            "accounts": [{
+                "id": "a1",
+                "status": "active",
+                "openDate": "2026-12-16",
+                "feeRequirement": "Waive 15 efe",
+                "feeFrequency": "monthly",
+                "feeRange": "15",
+                "feeManuallySatisfied": true,
+                "feeSatisfied": true,
+                "feeSatisfiedDate": "2026-12-30",
+                "feeSatisfiedPeriod": null
+            }, {
+                "id": "a2",
+                "status": "active",
+                "openDate": "2026-12-01",
+                "feeRequirement": "Waive 15 efe",
+                "feeFrequency": "monthly",
+                "feeRange": "25",
+                "feeManuallySatisfied": false,
+                "feeSatisfied": false
+            }],
+            "transactions": [{
+                "id": "t1",
+                "accountId": "a2",
+                "date": "2026-12-10",
+                "type": "Deposit",
+                "amount": 15
+            }],
+            "monthlyTransfers": []
+        });
+        check_auto_satisfaction_on(&mut store, today);
+        assert_eq!(store["accounts"][0]["feeSatisfied"], true);
+        assert_eq!(store["accounts"][0]["feeManuallySatisfied"], true);
+        assert_eq!(store["accounts"][0]["feeSatisfiedPeriod"], "2027-01-15");
+        assert_eq!(store["accounts"][1]["feeSatisfied"], false);
+    }
+
+    #[test]
+    fn manual_satisfaction_preserved_without_range_or_exact_date() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 30).unwrap();
+        let mut store = json!({
+            "accounts": [{
+                "id": "a1",
+                "status": "active",
+                "openDate": "2026-06-19",
+                "feeRequirement": "Keep open",
+                "feeFrequency": "monthly",
+                "feeRange": "",
+                "feeManuallySatisfied": true,
+                "feeSatisfied": true,
+                "feeSatisfiedDate": "7/1/2026"
+            }],
+            "transactions": [],
+            "monthlyTransfers": [{
+                "id": "mt1",
+                "amount": 69,
+                "frequency": "once",
+                "exactDate": "",
+                "manuallySatisfied": true,
+                "satisfied": true
+            }]
+        });
+        check_auto_satisfaction_on(&mut store, today);
+        assert_eq!(store["accounts"][0]["feeSatisfied"], true);
+        assert_eq!(store["monthlyTransfers"][0]["satisfied"], true);
+    }
+
+    #[test]
+    fn parse_day_and_range_handle_flexible_formats() {
+        assert_eq!(parse_day("7/1/2026"), NaiveDate::from_ymd_opt(2026, 7, 1));
+        assert_eq!(parse_day("2026-12-30"), NaiveDate::from_ymd_opt(2026, 12, 30));
+        let entry = json!({"feeFrequency": "monthly", "feeRange": "day 15", "openDate": "2026-01-01"});
+        let cycle = bv_cycle(&entry, true, NaiveDate::from_ymd_opt(2026, 12, 10).unwrap()).unwrap();
+        assert_eq!(cycle.due, NaiveDate::from_ymd_opt(2026, 12, 15).unwrap());
     }
 }

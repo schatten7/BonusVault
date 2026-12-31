@@ -6,6 +6,12 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
+use std::sync::{Mutex, OnceLock};
+
+fn export_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
 
 const INDEX_HTML: &str = include_str!("../../frontend/index.html");
 const ENH_CSS: &str = include_str!("../../frontend/desktop-enhancements.css");
@@ -273,8 +279,36 @@ const OFFLINE_RPC_TEMPLATE: &str = r##"<script>
       if (!isNaN(d.getTime())) { d.setDate(d.getDate() + days); acc.reEligibleDate = d.toISOString().slice(0, 10); }
     } else acc.reEligibleDate = "";
   }
+  window.__bvShowSyncToast = function(msg, ms) {
+    const dur = Math.max(2500, Number(ms) || 6000);
+    const t = document.getElementById("toast");
+    if (!t) return;
+    t.textContent = msg;
+    t.style.display = "block";
+    clearTimeout(window.__bvSyncToastTimer);
+    window.__bvSyncToastTimer = setTimeout(() => { t.style.display = "none"; }, dur);
+  };
+  window.__bvImgQueue = window.__bvImgQueue || [];
+  window.__bvImgSending = false;
+  window.__bvFlushImgQueue = function() {
+    if (!window.__bvScriptable || window.__bvImgSending || !window.__bvImgQueue.length) return;
+    window.__bvImgSending = true;
+    const a = document.createElement("a");
+    a.href = "bvsaveimg://flush";
+    document.body.appendChild(a); a.click(); a.remove();
+  };
+  function persistMetaEdit(reason) {
+    state.meta.activeProfileUpdatedAt = state.meta.activeProfileUpdatedAt || NOW();
+    persist();
+    if (window.__bvScriptable) {
+      clearTimeout(autoTimer);
+      autoTimer = setTimeout(() => window.__bvSaveOfflineQueue(reason), 250);
+    }
+  }
   const LOCAL_RPC = {
     getUpcomingInterventionsData: () => { const s = store(), st = s.settings || {}; return { threshold: st.upcomingDaysThreshold ?? 10, showDismissed: st.showDismissedInUpcoming ?? true, hideEmptyFeeRequirements: !!st.hideEmptyFeeRequirements, interventionColors: s.interventionColors || { mode: "default" }, theme: s.themeSettings || { appearance: "dark" } }; },
+    saveUpcomingDaysThreshold: (days) => { const s = store(); s.settings = s.settings || {}; const n = Math.max(0, Math.min(365, parseInt(days, 10) || 0)); s.settings.upcomingDaysThreshold = n; s.settingsUpdatedAt = NOW(); queueFullProfile("saveUpcomingDaysThreshold"); return n; },
+    saveShowDismissedInUpcoming: (show) => { const s = store(); s.settings = s.settings || {}; s.settings.showDismissedInUpcoming = !!show; s.settingsUpdatedAt = NOW(); queueFullProfile("saveShowDismissedInUpcoming"); return !!show; },
     getAllAccounts: () => store().accounts || [],
     createAccount: (acc) => { const s = store(); s.accounts = s.accounts || []; acc.id = acc.id || UID("acc"); acc.createdAt = NOW(); acc.updatedAt = NOW(); acc.accountName = ((acc.bank || "Unknown") + " " + (acc.type || "Account") + " " + (acc.openDate || TODAY()).replace(/-/g, "")); calcAfterClose(acc); s.accounts.push(acc); queueFullProfile("createAccount"); return acc; },
     updateAccount: (upd) => { const s = store(); s.accounts = s.accounts || []; const i = s.accounts.findIndex(a => a.id === upd.id); if (i >= 0) { const m = Object.assign({}, s.accounts[i], upd, { updatedAt: NOW() }); m.accountName = ((m.bank || "Unknown") + " " + (m.type || "Account") + " " + (m.openDate || TODAY()).replace(/-/g, "")); calcAfterClose(m); s.accounts[i] = m; queueFullProfile("updateAccount"); return m; } return upd; },
@@ -313,14 +347,182 @@ const OFFLINE_RPC_TEMPLATE: &str = r##"<script>
     bvGetTutorialState: () => ({ completed: true }),
     bvSetTutorialCompleted: () => ({ completed: true }),
     bvGetSpreadsheetSettings: () => ({ url: "Offline mobile snapshot", connected: false }),
-    bvInboxList: () => (store().inbox || []).map(it => Object.assign({}, it, { dataUrl: it.dataUrl || "" })),
+    bvInboxList: () => (store().inbox || []).map(it => Object.assign({}, it, { dataUrl: it.dataUrl || it.thumbUrl || "" })),
+    bvInboxSave: (payload) => {
+      const s = store();
+      s.inbox = s.inbox || [];
+      const pid = activePid();
+      const id = UID("inb_mob");
+      const rawName = String((payload && payload.originalName) || ("shot_" + Date.now() + ".jpg"));
+      const extMatch = rawName.match(/\.(png|jpe?g|webp|heic|gif)$/i);
+      const ext = extMatch ? extMatch[1].toLowerCase().replace("jpeg", "jpg") : "jpg";
+      const fname = "inb_mob_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8) + "." + ext;
+      const nowHm = NOW().slice(0, 16).replace("T", " ");
+      const item = {
+        id,
+        profileId: pid,
+        filename: fname,
+        originalName: rawName,
+        note: (payload && payload.note) || "",
+        done: false,
+        doneAt: "",
+        createdAt: nowHm,
+        capturedAt: nowHm,
+        dateSource: "mobile",
+        accountIds: Array.isArray(payload && payload.accountIds) ? payload.accountIds.slice() : [],
+        queuedMobile: true,
+        readOnlyArchive: false,
+        dataUrl: (payload && payload.dataUrl) || "",
+        thumbUrl: (payload && payload.dataUrl) || "",
+        updatedAt: NOW()
+      };
+      s.inbox.unshift(item);
+      persist();
+      if (window.__bvScriptable && payload && payload.dataUrl) {
+        window.__bvImgQueue.push(item);
+        window.__bvFlushImgQueue();
+        window.__bvShowSyncToast("Photo queued on iPhone — may take a moment to sync to iCloud", 6000);
+      } else {
+        window.__bvShowSyncToast("Photo queued locally (open in Scriptable to sync to iCloud)", 6000);
+      }
+      return { ok: true, id, item };
+    },
+    bvInboxUpdateNote: (id, note) => {
+      const s = store();
+      (s.inbox || []).forEach(it => { if (it.id === id) { it.note = String(note || ""); it.updatedAt = NOW(); } });
+      queueFullProfile("bvInboxUpdateNote");
+      return { ok: true };
+    },
+    bvInboxUpdateAccounts: (id, accountIds) => {
+      const s = store();
+      const clean = Array.isArray(accountIds) ? Array.from(new Set(accountIds.filter(Boolean))) : [];
+      (s.inbox || []).forEach(it => { if (it.id === id) { it.accountIds = clean; it.updatedAt = NOW(); } });
+      queueFullProfile("bvInboxUpdateAccounts");
+      return { ok: true, id, accountIds: clean };
+    },
+    bvInboxUpdateDate: (id, rawDt) => {
+      const s = store();
+      const val = String(rawDt || "").trim().replace("T", " ").slice(0, 16);
+      let cap = "", src = "import";
+      (s.inbox || []).forEach(it => {
+        if (it.id === id) {
+          if (!val) { it.capturedAt = it.createdAt; it.dateSource = "import"; }
+          else { it.capturedAt = val; it.dateSource = "manual"; }
+          it.updatedAt = NOW();
+          cap = it.capturedAt; src = it.dateSource;
+        }
+      });
+      queueFullProfile("bvInboxUpdateDate");
+      return { ok: true, id, capturedAt: cap, dateSource: src };
+    },
+    bvInboxToggleDone: (id, done) => {
+      const s = store();
+      (s.inbox || []).forEach(it => { if (it.id === id) { it.done = !!done; it.doneAt = done ? NOW().slice(0, 16).replace("T", " ") : ""; it.updatedAt = NOW(); } });
+      queueFullProfile("bvInboxToggleDone");
+      return { ok: true };
+    },
+    bvInboxRestore: (id) => {
+      const s = store();
+      const trash = s.inbox_trash || [];
+      const found = trash.find(it => it.id === id);
+      if (found) {
+        s.inbox = s.inbox || [];
+        s.inbox.unshift(Object.assign({}, found, { updatedAt: NOW() }));
+        s.inbox_trash = trash.filter(it => it.id !== id);
+        queueFullProfile("bvInboxRestore");
+      }
+      return { ok: true };
+    },
     bvInboxCountsByAccount: () => { const c = {}; (store().inbox || []).forEach(it => (it.accountIds || []).forEach(aid => { c[aid] = (c[aid] || 0) + 1; })); return c; },
     bvPollSyncNow: () => ({ ok: true, changed: false, edits: 0, shots: 0, icloudWaiting: 0, lastCheck: "", error: "" }),
     bvProfilesList: () => state.meta,
     bvProfileSwitch: (pid) => { state.meta.activeProfile = pid; state.meta.activeProfileUpdatedAt = NOW(); persist(); return { ok: true, activeProfile: pid, profiles: state.meta.profiles }; },
-    bvProfileCreate: (name) => { const pid = UID("prof"); const p = { id: pid, name, calendarName: "BonusVault - " + name, updatedAt: NOW() }; state.meta.profiles.push(p); state.stores[pid] = { backupVersion: 10, updatedAt: NOW(), accounts: [], transactions: [], monthlyTransfers: [], planningEntries: [], incomeEntries: [], incomeArchive: [], portalOffers: [], portalOffersArchive: [], inbox: [], tombstones: {}, settings: { bvWebsiteName: "BonusVault", bonusVaultViewMode: "simple" }, themeSettings: { appearance: "dark", mode: "custom", accentColor: "#00ff9d" }, interventionColors: { mode: "default" } }; persist(); return { ok: true, profile: p, profiles: state.meta.profiles, activeProfile: state.meta.activeProfile }; },
-    bvGetDashboardLayout: () => ({ order: ["accounts", "bonuses", "interventions"], collapsed: { accounts: false, bonuses: false, interventions: false } }),
-    bvSaveDashboardLayout: () => ({ order: ["accounts", "bonuses", "interventions"], collapsed: { accounts: false, bonuses: false, interventions: false } }),
+    bvProfileCreate: (name) => { const pid = UID("prof"); const p = { id: pid, name, calendarName: "BonusVault - " + name, updatedAt: NOW() }; state.meta.profiles.push(p); state.stores[pid] = { backupVersion: 10, updatedAt: NOW(), accounts: [], transactions: [], monthlyTransfers: [], planningEntries: [], incomeEntries: [], incomeArchive: [], portalOffers: [], portalOffersArchive: [], inbox: [], tombstones: {}, settings: { bvWebsiteName: "BonusVault", bonusVaultViewMode: "simple", upcomingDaysThreshold: 10, showDismissedInUpcoming: true }, themeSettings: { appearance: "dark", mode: "custom", accentColor: "#00ff9d" }, interventionColors: { mode: "default" } }; persistMetaEdit("bvProfileCreate"); return { ok: true, profile: p, profiles: state.meta.profiles, activeProfile: state.meta.activeProfile }; },
+    bvProfileRename: (pid, newName) => {
+      const name = String(newName || "").trim();
+      if (!name) throw new Error("Profile name is required.");
+      let matched = null;
+      (state.meta.profiles || []).forEach(p => {
+        if (p.id === pid) {
+          p.name = name;
+          p.calendarName = (pid === "default" && name.toLowerCase() === "default") ? "BonusVault" : ("BonusVault - " + name);
+          p.updatedAt = NOW();
+          matched = p;
+        }
+      });
+      if (!matched) throw new Error("Profile not found.");
+      persistMetaEdit("bvProfileRename");
+      return { ok: true, profile: matched, profiles: state.meta.profiles, activeProfile: state.meta.activeProfile };
+    },
+    bvProfileDelete: (pid) => {
+      if (pid === "default") throw new Error("The Default profile cannot be deleted.");
+      const before = (state.meta.profiles || []).length;
+      state.meta.profiles = (state.meta.profiles || []).filter(p => p.id !== pid);
+      if (state.meta.profiles.length === before) throw new Error("Profile not found.");
+      state.meta.deletedProfiles = state.meta.deletedProfiles || {};
+      state.meta.deletedProfiles[pid] = NOW();
+      if (state.meta.activeProfile === pid) {
+        state.meta.activeProfile = "default";
+        state.meta.activeProfileUpdatedAt = NOW();
+      }
+      persistMetaEdit("bvProfileDelete");
+      return { ok: true, profiles: state.meta.profiles, activeProfile: state.meta.activeProfile };
+    },
+    linkBonusVaultPortalIncome: (offerId, entryId) => {
+      const s = store();
+      (s.portalOffers || []).forEach(o => { if (o.id === offerId) { o.incomeEntryId = entryId; o.updatedAt = NOW(); } });
+      (s.incomeEntries || []).forEach(e => { if (e.id === entryId) { e.accountId = offerId; e.updatedAt = NOW(); } });
+      queueFullProfile("linkBonusVaultPortalIncome");
+      return { ok: true };
+    },
+    convertLegacyAccountToPortal: (accId, portal, bankOffer) => {
+      const s = store();
+      const acc = (s.accounts || []).find(a => a.id === accId);
+      if (!acc) throw new Error("Legacy account not found");
+      const oid = UID("portal");
+      const amt = (Number(acc.otherTaxable) || 0) > 0 ? Number(acc.otherTaxable) : (Number(acc.promoBonus) || 0);
+      const offer = {
+        id: oid, portal, bankOffer, amount: amt,
+        status: acc.bonusReceived ? "Received" : "Expected",
+        startedDate: acc.openDate || "", expectedDate: acc.expectedBonusDate || "", receivedDate: acc.bonusReceivedDate || "",
+        category: "Portal bonus", taxForm: "Unknown",
+        notes: (acc.notes || "") + " [Imported from legacy " + accId + "]",
+        updatedAt: NOW()
+      };
+      s.portalOffers = s.portalOffers || [];
+      s.portalOffers.push(offer);
+      acc.portalOfferId = oid;
+      acc.recordKind = "legacyPortal";
+      acc.updatedAt = NOW();
+      queueFullProfile("convertLegacyAccountToPortal");
+      return { ok: true, offer };
+    },
+    resetAllData: () => {
+      const s = store();
+      ["accounts","transactions","monthlyTransfers","planningEntries","incomeEntries","portalOffers"].forEach(col => {
+        (s[col] || []).forEach(x => { if (x && x.id) addTombstone(col, x.id); });
+        s[col] = [];
+      });
+      queueFullProfile("resetAllData");
+      return { ok: true };
+    },
+    bvGetDashboardLayout: () => {
+      let order = ["interventions", "bonuses", "accounts"];
+      let collapsed = { accounts: false, bonuses: false, interventions: false };
+      try { const o = JSON.parse(localStorage.getItem("bv_dash_order_v1") || "null"); if (Array.isArray(o) && o.length) order = o; } catch (_) {}
+      try { const c = JSON.parse(localStorage.getItem("bv_dash_collapsed_v1") || "null"); if (c && typeof c === "object") collapsed = Object.assign(collapsed, c); } catch (_) {}
+      return { order, collapsed };
+    },
+    bvSaveDashboardLayout: (patch) => {
+      let order = ["interventions", "bonuses", "accounts"];
+      let collapsed = { accounts: false, bonuses: false, interventions: false };
+      try { const o = JSON.parse(localStorage.getItem("bv_dash_order_v1") || "null"); if (Array.isArray(o) && o.length) order = o; } catch (_) {}
+      try { const c = JSON.parse(localStorage.getItem("bv_dash_collapsed_v1") || "null"); if (c && typeof c === "object") collapsed = Object.assign(collapsed, c); } catch (_) {}
+      if (patch && Array.isArray(patch.order)) order = patch.order.slice();
+      if (patch && patch.collapsed && typeof patch.collapsed === "object") collapsed = Object.assign(collapsed, patch.collapsed);
+      try { localStorage.setItem("bv_dash_order_v1", JSON.stringify(order)); localStorage.setItem("bv_dash_collapsed_v1", JSON.stringify(collapsed)); } catch (_) {}
+      return { order, collapsed };
+    },
     bvGetOnboardingState: () => ({ onboardingCompleted: true }),
     bvGetCalendarInfo: () => ({ os: "ios", appleCalendarSupported: false, events: [], googleImportUrl: "https://calendar.google.com/calendar/u/0/r/settings/export" }),
     bvGetSyncSettings: () => ({ activeFolder: "iCloud Drive (offline)", autoDetectedIcloud: "", isLocalOnly: false }),
@@ -342,12 +544,122 @@ const OFFLINE_RPC_TEMPLATE: &str = r##"<script>
       }
     });
   }
+  window.__bvThumbCache = window.__bvThumbCache || {};
+  window.__bvThumbMissing = window.__bvThumbMissing || {};
+  window.__bvThumbQueue = window.__bvThumbQueue || [];
+  window.__bvThumbInFlight = window.__bvThumbInFlight || {};
+  window.__bvThumbLoading = false;
+  let thumbFlushTimer = null;
+  function applyThumbToDom(key, dataUrl) {
+    document.querySelectorAll("img[data-bv-thumb]").forEach(img => {
+      if (img.getAttribute("data-bv-thumb") !== key) return;
+      if (dataUrl) {
+        img.src = dataUrl;
+        img.setAttribute("data-bv-loaded", "1");
+        img.removeAttribute("data-bv-missing");
+      } else {
+        img.setAttribute("data-bv-missing", "1");
+      }
+      const wrap = img.closest(".bv-inbox-thumb-wrap");
+      if (wrap) {
+        wrap.classList.remove("bv-thumb-is-loading");
+        wrap.classList.toggle("bv-thumb-is-missing", !dataUrl);
+      }
+    });
+  }
+  window.__bvFlushThumbQueue = function() {
+    if (!window.__bvScriptable || window.__bvThumbLoading || !window.__bvThumbQueue.length) return;
+    window.__bvThumbLoading = true;
+    const a = document.createElement("a");
+    a.href = "bvthumb://drain";
+    document.body.appendChild(a); a.click(); a.remove();
+  };
+  window.__bvReceiveThumb = function(key, dataUrl) {
+    delete window.__bvThumbInFlight[key];
+    if (dataUrl) {
+      delete window.__bvThumbMissing[key];
+      window.__bvThumbCache[key] = dataUrl;
+    } else {
+      window.__bvThumbMissing[key] = true;
+    }
+    applyThumbToDom(key, dataUrl || "");
+  };
+  window.__bvRequestThumb = function(pid, thumbName) {
+    if (!pid || !thumbName) return;
+    const key = pid + "/" + thumbName;
+    if (window.__bvThumbCache[key]) {
+      applyThumbToDom(key, window.__bvThumbCache[key]);
+      return;
+    }
+    document.querySelectorAll("img[data-bv-thumb]").forEach(img => {
+      if (img.getAttribute("data-bv-thumb") !== key) return;
+      const wrap = img.closest(".bv-inbox-thumb-wrap");
+      if (wrap) wrap.classList.add("bv-thumb-is-loading");
+    });
+    if (window.__bvThumbInFlight[key]) return;
+    if (!window.__bvScriptable) return;
+    window.__bvThumbInFlight[key] = true;
+    window.__bvThumbQueue.push({ pid, thumbName });
+    clearTimeout(thumbFlushTimer);
+    thumbFlushTimer = setTimeout(() => window.__bvFlushThumbQueue(), 16);
+  };
+  window.__bvRetryAllVisibleThumbs = function() {
+    if (!window.__bvScriptable) return;
+    document.querySelectorAll("img[data-bv-thumb]:not([data-bv-loaded='1'])").forEach(img => {
+      const key = img.getAttribute("data-bv-thumb") || "";
+      const slash = key.indexOf("/");
+      if (slash > 0) window.__bvRequestThumb(key.slice(0, slash), key.slice(slash + 1));
+    });
+  };
   window.google = { script: { run: makeRunner(null, null, undefined) } };
   window.__bvReloadActiveProfile = function() { if (typeof loadData === "function") loadData(() => { if (typeof renderPage === "function") renderPage(typeof currentPage !== "undefined" ? currentPage : "dashboard"); }); };
+  window.__bvLoadPersistedProfiles = function(raw) {
+    try {
+      const payload = typeof raw === "string" ? JSON.parse(raw) : raw;
+      if (!payload || !Array.isArray(payload.edits) || !payload.edits.length) return;
+      if (payload.exportedAt && BOOT.generatedAt && String(payload.exportedAt) <= String(BOOT.generatedAt)) return;
+      let applied = false;
+      payload.edits.forEach(op => {
+        if (op && op.kind === "full_profile_replace" && op.profileId && op.data) {
+          const cur = state.stores[op.profileId];
+          const curTs = (cur && cur.updatedAt) || "";
+          const newTs = op.data.updatedAt || op.at || "";
+          if (!cur || !curTs || newTs >= curTs) {
+            const prevInbox = (cur && cur.inbox) || [];
+            state.stores[op.profileId] = Object.assign({}, op.data, { inbox: prevInbox });
+            applied = true;
+          }
+        }
+      });
+      if (payload.meta && Array.isArray(payload.meta.profiles) && payload.meta.profiles.length) {
+        if (!state.meta.activeProfileUpdatedAt || (payload.meta.activeProfileUpdatedAt || "") >= state.meta.activeProfileUpdatedAt) {
+          state.meta = Object.assign({}, state.meta, payload.meta);
+        }
+      }
+      if (applied) { persist(); if (window.__bvReloadActiveProfile) window.__bvReloadActiveProfile(); }
+    } catch (_) {}
+  };
+  window.__bvLoadPersistedInbox = function(raw) {
+    try {
+      const arr = typeof raw === "string" ? JSON.parse(raw) : raw;
+      if (!Array.isArray(arr) || !arr.length) return;
+      arr.forEach(it => {
+        const pid = (it && it.profileId) || activePid();
+        if (!state.stores[pid]) return;
+        const inbox = state.stores[pid].inbox || [];
+        if (!inbox.some(x => x.id === it.id || (it.filename && x.filename === it.filename))) {
+          inbox.unshift(it);
+          state.stores[pid].inbox = inbox;
+        }
+      });
+      persist();
+    } catch (_) {}
+  };
 })();
 </script>"##;
 
 pub fn export_offline_app(cfg: &AppConfig) -> Result<String, String> {
+    let _guard = export_lock().lock().unwrap_or_else(|e| e.into_inner());
     let meta = store::load_profiles_meta();
     let stores = sanitize_stores_for_mobile(&meta);
     let boot = json!({

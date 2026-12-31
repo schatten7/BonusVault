@@ -488,12 +488,23 @@ fn dispatch_rpc(
                     } else {
                         merged_val.get("directDepositSatisfiedDate").cloned().unwrap_or(Value::Null)
                     };
+                    let fee_man = as_bool(&merged_val, "feeManuallySatisfied");
+                    let fee_sat = if fee_man { true } else { as_bool(&merged_val, "feeSatisfied") };
+                    let fee_date = if fee_man {
+                        let d = as_str(&merged_val, "feeSatisfiedDate");
+                        Value::String(if d.is_empty() { today_iso() } else { d.to_string() })
+                    } else {
+                        merged_val.get("feeSatisfiedDate").cloned().unwrap_or(Value::Null)
+                    };
                     if let Some(m) = merged_val.as_object_mut() {
                         m.insert("accountName".to_string(), json!(name));
                         m.insert("previousFeeDeadline".to_string(), updated.get("feeDeadline").cloned().unwrap_or(Value::Null));
                         m.insert("directDepositManuallySatisfied".to_string(), json!(dd_man));
                         m.insert("directDepositSatisfied".to_string(), json!(dd_sat));
                         m.insert("directDepositSatisfiedDate".to_string(), dd_date);
+                        m.insert("feeManuallySatisfied".to_string(), json!(fee_man));
+                        m.insert("feeSatisfied".to_string(), json!(fee_sat));
+                        m.insert("feeSatisfiedDate".to_string(), fee_date);
                         m.insert("updatedAt".to_string(), json!(now_iso()));
                         m.insert("historySync".to_string(), json!({"ok": true}));
                     }
@@ -572,14 +583,20 @@ fn dispatch_rpc(
             }
             if let Some(accs) = st.get_mut("accounts").and_then(|v| v.as_array_mut()) {
                 for acc in accs.iter_mut() {
-                    acc["feeSatisfied"] = json!(false);
+                    if !as_bool(acc, "feeManuallySatisfied") {
+                        acc["feeSatisfied"] = json!(false);
+                    }
                     if !as_bool(acc, "directDepositManuallySatisfied") {
                         acc["directDepositSatisfied"] = json!(false);
                     }
                 }
             }
             if let Some(mts) = st.get_mut("monthlyTransfers").and_then(|v| v.as_array_mut()) {
-                for mt in mts.iter_mut() { mt["satisfied"] = json!(false); }
+                for mt in mts.iter_mut() {
+                    if !as_bool(mt, "manuallySatisfied") {
+                        mt["satisfied"] = json!(false);
+                    }
+                }
             }
             logic::check_auto_satisfaction(&mut st);
             save_and_sync(&pid, &mut st, &cfg)?;
@@ -663,6 +680,7 @@ fn dispatch_rpc(
                 for acc in arr.iter_mut() {
                     acc["feeSatisfied"] = json!(false);
                     acc["feeSatisfiedDate"] = Value::Null;
+                    acc["feeSatisfiedPeriod"] = Value::Null;
                     acc["feeManuallySatisfied"] = json!(false);
                     acc["directDepositSatisfied"] = json!(false);
                     acc["directDepositSatisfiedDate"] = Value::Null;
@@ -1002,6 +1020,7 @@ fn dispatch_rpc(
                 offers.push(rec.clone());
             }
             save_and_sync(&pid, &mut st, &cfg)?;
+            let _ = mobile_export::sync_mobile_thumbs(&store::load_profiles_meta());
             bg_refresh_mobile_exports(cfg.clone());
             Ok(rec)
         }
@@ -1220,6 +1239,7 @@ fn dispatch_rpc(
             let mut st = store::load_store(&pid);
             st["inbox"].as_array_mut().unwrap().insert(0, rec.clone());
             save_and_sync(&pid, &mut st, &cfg)?;
+            let _ = mobile_export::sync_mobile_thumbs(&store::load_profiles_meta());
             bg_refresh_mobile_exports(cfg.clone());
             Ok(rec)
         }
@@ -1488,6 +1508,9 @@ fn dispatch_rpc(
         // --- Sync Polling ---
         "bvPollSyncNow" => {
             let (edits, shots, waiting, errs) = sync::pull_and_merge_all(&cfg);
+            if shots > 0 {
+                let _ = mobile_export::sync_mobile_thumbs(&store::load_profiles_meta());
+            }
             if edits > 0 || shots > 0 {
                 bg_refresh_mobile_exports(cfg.clone());
             }
@@ -2285,6 +2308,9 @@ pub fn run() {
                     {
                         let _g = bg_state.lock.lock();
                         let (edits, shots, _, _) = sync::pull_and_merge_all(&cfg);
+                        if shots > 0 {
+                            let _ = mobile_export::sync_mobile_thumbs(&store::load_profiles_meta());
+                        }
                         if edits > 0 || shots > 0 {
                             bg_refresh_mobile_exports(cfg.clone());
                         }

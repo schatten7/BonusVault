@@ -1,4 +1,4 @@
-use crate::logic::parse_day;
+use crate::logic::{bv_cycle, parse_day};
 use crate::models::{as_bool, as_f64, as_str, today_iso, AppConfig};
 use crate::store;
 use chrono::Local;
@@ -74,6 +74,34 @@ pub fn collect_alerts(store_val: &Value, days_ahead: i64) -> Vec<AlertItem> {
                     }
                 }
             }
+
+            let fee_req_str = as_str(acc, "feeRequirement").trim();
+            let has_fee_req = !fee_req_str.is_empty()
+                && fee_req_str != "0"
+                && !fee_req_str.eq_ignore_ascii_case("none");
+            if has_fee_req
+                && !as_bool(acc, "feeSatisfied")
+                && !as_bool(acc, "feeManuallySatisfied")
+                && !as_bool(acc, "feeOverdueDismissed")
+            {
+                if let Some(cycle) = bv_cycle(acc, true, today) {
+                    let diff = (cycle.due - today).num_days();
+                    if diff <= days_ahead {
+                        let when = if diff < 0 {
+                            "OVERDUE".to_string()
+                        } else if diff == 0 {
+                            "due TODAY".to_string()
+                        } else {
+                            format!("due in {diff}d")
+                        };
+                        alerts.push(AlertItem {
+                            key: format!("fee_{acc_id}_{}", cycle.due.format("%Y-%m-%d")),
+                            title: format!("Fee Requirement {when}"),
+                            message: format!("{name} — {fee_req_str}"),
+                        });
+                    }
+                }
+            }
         }
     }
 
@@ -85,27 +113,25 @@ pub fn collect_alerts(store_val: &Value, days_ahead: i64) -> Vec<AlertItem> {
             {
                 continue;
             }
-            if as_str(mt, "frequency") == "once" && !as_str(mt, "exactDate").is_empty() {
-                if let Some(ed) = parse_day(as_str(mt, "exactDate")) {
-                    let diff = (ed - today).num_days();
-                    if diff <= days_ahead {
-                        let when = if diff < 0 {
-                            "OVERDUE".to_string()
-                        } else if diff == 0 {
-                            "TODAY".to_string()
-                        } else {
-                            format!("in {diff}d")
-                        };
-                        let label = {
-                            let d = as_str(mt, "description");
-                            if !d.is_empty() { d } else { "Transfer" }
-                        };
-                        alerts.push(AlertItem {
-                            key: format!("mt_{}_{}", as_str(mt, "id"), ed.format("%Y-%m-%d")),
-                            title: format!("Transfer {when}"),
-                            message: format!("{label} (${:.0})", as_f64(mt, "amount")),
-                        });
-                    }
+            if let Some(cycle) = bv_cycle(mt, false, today) {
+                let diff = (cycle.due - today).num_days();
+                if diff <= days_ahead {
+                    let when = if diff < 0 {
+                        "OVERDUE".to_string()
+                    } else if diff == 0 {
+                        "TODAY".to_string()
+                    } else {
+                        format!("in {diff}d")
+                    };
+                    let label = {
+                        let d = as_str(mt, "description");
+                        if !d.is_empty() { d } else { "Transfer" }
+                    };
+                    alerts.push(AlertItem {
+                        key: format!("mt_{}_{}", as_str(mt, "id"), cycle.due.format("%Y-%m-%d")),
+                        title: format!("Transfer {when}"),
+                        message: format!("{label} (${:.0})", as_f64(mt, "amount")),
+                    });
                 }
             }
         }

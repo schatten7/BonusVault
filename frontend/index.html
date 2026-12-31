@@ -496,7 +496,7 @@
               <label class="bv-acc-choice"><input id="bv-acc-has-close" type="checkbox" onchange="bvAccSyncUI()" /><span><span class="bv-acc-choice-main">I plan to close this account</span><span class="bv-acc-choice-hint">Track a planned or actual closing date</span></span></label>
               <label class="bv-acc-choice"><input id="acc-fake-dd" type="checkbox" onchange="bvAccSyncUI()" /><span><span class="bv-acc-choice-main">I need a fake DD</span><span class="bv-acc-choice-hint">Record which source you plan to use</span></span></label>
               <label class="bv-acc-choice"><input id="bv-acc-has-dd" type="checkbox" onchange="bvAccSyncUI()" /><span><span class="bv-acc-choice-main">There is a direct deposit amount</span><span class="bv-acc-choice-hint">Requirement and deadline</span></span></label>
-              <label class="bv-acc-choice"><input id="bv-acc-has-fee" type="checkbox" onchange="bvAccSyncUI()" /><span><span class="bv-acc-choice-main">I have maintenance steps / fees</span><span class="bv-acc-choice-hint">Transfers, recurring fees or other requirements</span></span></label>
+              <label class="bv-acc-choice"><input id="bv-acc-has-fee" type="checkbox" onchange="bvAccSyncUI()" /><span><span class="bv-acc-choice-main">I have fee waiver / maintenance rules</span><span class="bv-acc-choice-hint">Recurring monthly fee waivers only (add transfers in 6. Planned Transfers)</span></span></label>
               <label class="bv-acc-choice"><input id="bv-acc-has-balance" type="checkbox" onchange="bvAccSyncUI()" /><span><span class="bv-acc-choice-main">I need to maintain a minimum balance</span><span class="bv-acc-choice-hint">Keep track of the required balance</span></span></label>
             </div>
             <p class="bv-acc-help">Re-eligibility is set separately under Closing & Eligibility, even if you don't plan to close this account.</p>
@@ -546,7 +546,7 @@
                 <div class="bv-acc-field"><label for="acc-feeFrequency">Frequency</label><select id="acc-feeFrequency"><option value="weekly">Weekly</option><option value="bi-weekly">Bi-Weekly</option><option value="every-3-weeks">Every 3 Weeks</option><option value="monthly">Monthly</option></select></div>
                 <div class="bv-acc-field"><label for="acc-feeRange">Date Range / Specific Day</label><input id="acc-feeRange" placeholder="e.g., 1–5 or 25" /></div>
               </div>
-              <p class="bv-acc-help">To schedule individual or recurring transfers, use Planned Transfers in Advanced Mode. This section stores the account's maintenance rule.</p>
+              <p class="bv-acc-help">Use this strictly for monthly fee waiver rules shown on the Fee Tracker. To schedule one-time or recurring transfers without creating a fee requirement, open <strong>6. Planned Transfers</strong> below.</p>
             </div>
             <div id="bv-acc-balance-fields" class="bv-acc-group" hidden>
               <h4>Minimum Balance</h4>
@@ -661,7 +661,7 @@
     </div>
 
     <!-- Planned Transfers Modal -->
-    <div id="transfer-modal" class="modal">
+    <div id="transfer-modal" class="modal" style="z-index:12000;">
       <div class="modal-content">
         <h2 id="transfer-title">New Transfer</h2>
 
@@ -735,12 +735,17 @@
     <!-- Edit Fee / Fee Edit Modal -->
     <div id="fee-edit-modal" class="modal">
       <div class="modal-content">
-        <h2>Edit Fee Requirement</h2>
+        <h2 id="fee-modal-title">Edit Fee Requirement</h2>
 
-        <label>Requirement</label>
-        <input id="fee-req" />
+        <div id="fee-account-picker-wrap" style="display:none; margin-bottom:4px;">
+          <label for="fee-account-select">Account</label>
+          <select id="fee-account-select"></select>
+        </div>
 
-        <label>Fee Frequency</label>
+        <label for="fee-req">Requirement</label>
+        <input id="fee-req" placeholder="e.g., Maintain $1,500 min balance or waive $15 fee" />
+
+        <label for="fee-frequency">Fee Frequency</label>
         <select id="fee-frequency">
           <option value="weekly">Weekly</option>
           <option value="bi-weekly">Bi-Weekly</option>
@@ -748,16 +753,36 @@
           <option value="monthly">Monthly</option>
         </select>
 
-        <label>Date Range / Specific Day (e.g. 1-5 or day 15)</label>
+        <label for="fee-range">Date Range / Specific Day (e.g. 1-5 or day 15)</label>
         <input id="fee-range" placeholder="1-5 or 15" />
 
-        <label>Notes</label>
-        <textarea id="fee-notes" rows="4"></textarea>
+        <label for="fee-notes">Notes</label>
+        <textarea id="fee-notes" rows="3"></textarea>
+
+        <div id="fee-also-transfer-wrap" style="display:none; margin-top:14px; padding:12px; border:1px solid var(--bv-border,#333); border-radius:10px; background:var(--bv-raised,#191919);">
+          <label style="display:flex; align-items:center; gap:9px; margin:0; cursor:pointer; font-size:13px;">
+            <input type="checkbox" id="fee-also-transfer" onchange="document.getElementById('fee-also-transfer-fields').style.display = this.checked ? 'block' : 'none';" style="width:17px; height:17px; margin:0; accent-color:var(--accent);" />
+            <span>Also add a matching Planned Transfer</span>
+          </label>
+          <div id="fee-also-transfer-fields" style="display:none; margin-top:10px;">
+            <label for="fee-mt-from">From</label>
+            <input id="fee-mt-from" placeholder="e.g., Main Checking" />
+            <label for="fee-mt-amount">Transfer Amount ($)</label>
+            <input id="fee-mt-amount" type="number" step="0.01" placeholder="e.g., 250" />
+            <label for="fee-mt-category">Category</label>
+            <select id="fee-mt-category">
+              <option value="Monthly Service Fee">Monthly Service Fee</option>
+              <option value="Direct Deposit">Direct Deposit</option>
+              <option value="Direct Deposit - Bonus">Direct Deposit - Bonus</option>
+              <option value="Other">Other</option>
+            </select>
+          </div>
+        </div>
 
         <div
           style="display:flex; gap:12px; justify-content:space-between; align-items:center; margin-top:24px; flex-wrap:wrap;"
         >
-          <button class="btn" type="button" style="color:#ff6b6b;border-color:rgba(239,68,68,0.4);" onclick="clearFeeEditRequirement()">Clear Requirement</button>
+          <button class="btn" type="button" id="fee-clear-btn" style="color:#ff6b6b;border-color:rgba(239,68,68,0.4);" onclick="clearFeeEditRequirement()">Clear Requirement</button>
           <div style="display:flex; gap:12px;">
             <button class="btn" onclick="closeFeeEditModal()">Cancel</button>
             <button class="btn btn-primary" onclick="saveFeeEdit()">Save</button>
@@ -847,6 +872,13 @@
           }
           function bvManageIntervention(item) {
             if (!item) return;
+            if (item.type === 'Fee' && item.accountId) {
+              if (accounts.some(a => a.id === item.accountId)) {
+                navigate('fees', {allowAdvanced: true});
+                if (typeof editFeeRequirement === 'function') editFeeRequirement(item.accountId);
+              } else showToast('Account not found. Refresh the page.');
+              return;
+            }
             if (item.accountId) {
               if (accounts.some(a => a.id === item.accountId)) {
                 editAccount(item.accountId);
@@ -1816,10 +1848,15 @@ function renderFeeTracker(c) {
   c.innerHTML = `
     <div class="header">
       <div class="page-title">Fee Tracker</div>
-      <button onclick="checkAutoSatisfaction()"
-              style="background: var(--accent); color: #000; border: none; padding: 8px 18px; border-radius: 9999px; font-weight: 600; cursor: pointer; transition: all 0.2s; font-size: 14px;">
-        Refresh
-      </button>
+      <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+        <button onclick="checkAutoSatisfaction()"
+                style="background: var(--accent); color: #000; border: none; padding: 8px 18px; border-radius: 9999px; font-weight: 600; cursor: pointer; transition: all 0.2s; font-size: 14px;">
+          Refresh
+        </button>
+        <button class="btn btn-primary" onclick="newFeeRequirement()">
+          + New Fee Requirement
+        </button>
+      </div>
     </div>
     <div class="card">
       <p style="color:#888; padding: 40px 0; text-align: center;">Loading Fee Tracker...</p>
@@ -1829,7 +1866,7 @@ function renderFeeTracker(c) {
   // Then fetch the setting and render the full content
   google.script.run.withSuccessHandler((hideEmpty) => {
 
-    let html = `<div class="header"><div class="page-title">Fee Tracker</div><button onclick="checkAutoSatisfaction()" style="background: var(--accent); color: #000; border: none; padding: 8px 18px; border-radius: 9999px; font-weight: 600; cursor: pointer; transition: all 0.2s; font-size: 14px;">Refresh</button></div>`;
+    let html = `<div class="header"><div class="page-title">Fee Tracker</div><div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;"><button onclick="checkAutoSatisfaction()" style="background: var(--accent); color: #000; border: none; padding: 8px 18px; border-radius: 9999px; font-weight: 600; cursor: pointer; transition: all 0.2s; font-size: 14px;">Refresh</button><button class="btn btn-primary" onclick="newFeeRequirement()">+ New Fee Requirement</button></div></div>`;
 
     // === Overdue Fees Section ===
     const overdueAccounts = accounts.filter(a => a.status === 'active' && isFeeOverdue(a));
@@ -1884,9 +1921,9 @@ function renderFeeTracker(c) {
 
       const tr = document.createElement('tr');
       tr.style.cursor = 'pointer';
-      tr.innerHTML = `<td>${acc.accountName || acc.name}</td><td>${acc.feeRequirement || 'None'}</td><td>${nextDeadline}</td><td>
+      tr.innerHTML = `<td>${bvEsc(acc.accountName || acc.name)}</td><td>${bvEsc(acc.feeRequirement || 'None')}</td><td>${nextDeadline}</td><td>
   <label style="display:flex; align-items:center; gap:8px; margin:0;">
-    <input type="checkbox" ${isManual || acc.feeSatisfied ? 'checked' : ''} onchange="toggleFeeSatisfaction(${acc.id}, this.checked); event.stopImmediatePropagation();">
+    <input type="checkbox" ${isManual || acc.feeSatisfied ? 'checked' : ''}>
     ${statusText}
   </label>
 </td>`;
@@ -1898,9 +1935,9 @@ function renderFeeTracker(c) {
       };
 
       const checkbox = tr.querySelector('input[type="checkbox"]');
-      checkbox.onchange = function() {
-        toggleFeeSatisfaction(acc.id, this.checked);
-        event.stopImmediatePropagation();
+      checkbox.onchange = (e) => {
+        e.stopPropagation();
+        toggleFeeSatisfaction(acc.id, checkbox.checked);
       };
 
       tbody.appendChild(tr);
@@ -1916,9 +1953,10 @@ function renderFeeTracker(c) {
         acc.feeSatisfied = checked;
         acc.feeSatisfiedDate = checked ? getLocalDateString() : null;
         acc.feeSatisfiedPeriod = null; // Backend derives the correct recurring period.
-        showToast('Updating current fee cycle...');
+        showToast(checked ? 'Marking fee satisfied...' : 'Marking fee pending...');
         google.script.run.withSuccessHandler(() => {
           checkAutoSatisfaction(true);
+          showToast(checked ? 'Fee marked satisfied' : 'Fee marked pending');
         }).updateAccount(acc);
       }
 
@@ -1929,8 +1967,11 @@ function renderFeeTracker(c) {
         mt.satisfied = checked;
         mt.satisfiedDate = checked ? getLocalDateString() : null;
         mt.satisfiedPeriod = null;
-        google.script.run.withSuccessHandler(() => checkAutoSatisfaction(true))
-          .updateMonthlyTransfer(mt);
+        showToast(checked ? 'Marking transfer satisfied...' : 'Marking transfer pending...');
+        google.script.run.withSuccessHandler(() => {
+          checkAutoSatisfaction(true);
+          showToast(checked ? 'Transfer marked satisfied' : 'Transfer marked pending');
+        }).updateMonthlyTransfer(mt);
       }
 
       // Show/hide the correct fields based on selected frequency
@@ -2147,7 +2188,7 @@ function saveAccount() {
     expectedBonusDate: document.getElementById('acc-expectedBonusDate').value
   };
   // When a fee requirement is deliberately disabled, do not retain stale satisfaction flags.
-  if (!feeEnabled) { data.feeManuallySatisfied = false; data.feeSatisfied = false; data.feeSatisfiedDate = ''; }
+  if (!feeEnabled) { data.feeManuallySatisfied = false; data.feeSatisfied = false; data.feeSatisfiedDate = ''; data.feeSatisfiedPeriod = null; }
 
   if (isEditingPlan) {
     // SAVE AS PLAN
@@ -2779,10 +2820,6 @@ function saveTransaction() {
       }
           function closeTxnModal() { document.getElementById('txn-modal').style.display = 'none'; }
 
-          function newFeeRequirement() {
-            showToast('Use Account edit to customize requirements.');
-          }
-
           function showToast(msg) {
             const t = document.getElementById('toast');
             t.textContent = msg;
@@ -2807,9 +2844,13 @@ function saveTransaction() {
             if (e.key === "Escape") document.querySelectorAll('.modal').forEach(m => { if (m.style.display === 'flex') m.style.display = 'none'; });
           });
 
+      // Dedicated transfer edit ID so opening a transfer from inside Account Editor
+      // never overwrites the open account's currentEditId.
+      let bvTransferEditId = null;
+
       // Updated editMonthlyTransfer
       function editMonthlyTransfer(id) {
-        currentEditId = id;
+        bvTransferEditId = id;
         const mt = monthlyTransfers.find(t => t.id === id);
         if (!mt) return;
 
@@ -2819,7 +2860,9 @@ function saveTransaction() {
         document.getElementById('mt-amount').value = mt.amount || '';
         document.getElementById('mt-frequency').value = mt.frequency || 'monthly';
         document.getElementById('mt-range').value = mt.range || '';
-        document.getElementById('mt-category').value = mt.category || 'Other';   // ← Add this line
+        document.getElementById('mt-category').value = mt.category || 'Other';
+        const exactEl = document.getElementById('mt-exact-date');
+        if (exactEl) exactEl.value = mt.exactDate || '';
         populateToAccountSelect(mt.to);
 
         // Handle custom dates
@@ -3142,9 +3185,12 @@ function renderMonthlyTransfers(c) {
       const nextDeadline = getNextDeadline(mt);
 
       tr.dataset.bvTransferId = mt.id;
+      const descHtml = mt.description
+        ? `<div class="bv-mt-desc-sub" style="font-size:12px;color:var(--muted,#999);margin-top:3px;max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${bvEsc(mt.description)}</div>`
+        : '';
       tr.innerHTML = `
-        <td>${mt.category || 'Other'}</td>
-        <td>${mt.from} → ${mt.toName || mt.to}</td>
+        <td>${bvEsc(mt.category || 'Other')}</td>
+        <td><div>${bvEsc(mt.from || '—')} → ${bvEsc(mt.toName || mt.to || '—')}</div>${descHtml}</td>
         <td>$${mt.amount}</td>
         <td>${nextDeadline}</td>
         <td>
@@ -3332,7 +3378,7 @@ function getUpcomingInterventions(callback) {
       try {
         // === FEES ===
         accounts.filter(a => a.status === 'active').forEach(acc => {
-          if (!acc.feeRange) return;
+          if (!acc.feeRequirement || !String(acc.feeRequirement).trim() || !acc.feeRange) return;
 
           const isOverdue = isFeeOverdue(acc);
           const currentDeadlineStr = getNextDeadlineForFee(acc);
@@ -3510,11 +3556,11 @@ function getNextDeadlineAfterCurrentForTransfer(mt) {
   return next.toLocaleDateString();
 }
 
-      // Updated newMonthlyTransfer
-      function newMonthlyTransfer() {
-        currentEditId = null;
+      // Updated newMonthlyTransfer (accepts optional { toAccountId } when launched from Account Editor)
+      function newMonthlyTransfer(opts) {
+        bvTransferEditId = null;
         document.getElementById('transfer-title').textContent = 'New Transfer';
-        populateToAccountSelect();
+        populateToAccountSelect(opts && opts.toAccountId ? opts.toAccountId : undefined);
 
         // Clear form fields
         document.getElementById('mt-desc').value = '';
@@ -3522,6 +3568,8 @@ function getNextDeadlineAfterCurrentForTransfer(mt) {
         document.getElementById('mt-amount').value = '';
         document.getElementById('mt-frequency').value = 'once';
         document.getElementById('mt-range').value = '';
+        const exactEl = document.getElementById('mt-exact-date');
+        if (exactEl) exactEl.value = '';
         document.getElementById('custom-dates-list').innerHTML = '';
 
         // Make sure the correct fields are shown based on frequency
@@ -3563,8 +3611,8 @@ function saveMonthlyTransfer() {
   }
 
   // === Reset satisfaction if amount or category changed ===
-  if (currentEditId) {
-    const existing = monthlyTransfers.find(t => t.id === currentEditId);
+  if (bvTransferEditId) {
+    const existing = monthlyTransfers.find(t => t.id === bvTransferEditId);
     if (existing) {
       const amountChanged = (existing.amount || 0) !== newAmount;
       const categoryChanged = (existing.category || 'Other') !== newCategory;
@@ -3575,17 +3623,20 @@ function saveMonthlyTransfer() {
         data.manuallySatisfied = false;
       }
     }
-    data.id = currentEditId;
+    data.id = bvTransferEditId;
 
     google.script.run.withSuccessHandler(() => {
       showToast('Updated');
       closeTransferModal();
+      bvTransferEditId = null;
+      if (typeof window.bvOnTransferSaved === 'function') window.bvOnTransferSaved();
       checkAutoSatisfaction(true); // Auto refresh satisfaction
     }).updateMonthlyTransfer(data);
   } else {
     google.script.run.withSuccessHandler(() => {
       showToast('Saved');
       closeTransferModal();
+      if (typeof window.bvOnTransferSaved === 'function') window.bvOnTransferSaved();
       checkAutoSatisfaction(true);
     }).createMonthlyTransfer(data);
   }
@@ -3593,11 +3644,52 @@ function saveMonthlyTransfer() {
 
       function closeTransferModal() {
         document.getElementById('transfer-modal').style.display = 'none';
+        bvTransferEditId = null;
       }
+      let bvFeeCreating = false;
+
+      function newFeeRequirement() {
+        const activeBanks = accounts.filter(a => a.status === 'active' && !a.portalOfferId && a.recordKind !== 'legacyPortal');
+        if (!activeBanks.length) {
+          showToast('Create an active account first');
+          return;
+        }
+        bvFeeCreating = true;
+        currentEditId = null;
+        document.getElementById('fee-modal-title').textContent = 'New Fee Requirement';
+        const pickerWrap = document.getElementById('fee-account-picker-wrap');
+        const sel = document.getElementById('fee-account-select');
+        pickerWrap.style.display = 'block';
+        sel.innerHTML = activeBanks.map(a => {
+          const hasReq = (a.feeRequirement || '').trim() ? ' (has rule)' : '';
+          return `<option value="${bvEsc(a.id)}">${bvEsc(a.accountName || a.name || a.id)}${hasReq}</option>`;
+        }).join('');
+        document.getElementById('fee-clear-btn').style.display = 'none';
+        document.getElementById('fee-also-transfer-wrap').style.display = 'block';
+        document.getElementById('fee-also-transfer').checked = false;
+        document.getElementById('fee-also-transfer-fields').style.display = 'none';
+        document.getElementById('fee-mt-from').value = '';
+        document.getElementById('fee-mt-amount').value = '';
+        document.getElementById('fee-mt-category').value = 'Monthly Service Fee';
+        document.getElementById('fee-req').value = '';
+        document.getElementById('fee-frequency').value = 'monthly';
+        document.getElementById('fee-range').value = '';
+        document.getElementById('fee-notes').value = '';
+        document.getElementById('fee-edit-modal').style.display = 'flex';
+      }
+
       function editFeeRequirement(accId) {
+        bvFeeCreating = false;
         currentEditId = accId;
         const acc = accounts.find(a => a.id === accId);
         if (!acc) return;
+
+        document.getElementById('fee-modal-title').textContent = 'Edit Fee Requirement';
+        document.getElementById('fee-account-picker-wrap').style.display = 'none';
+        document.getElementById('fee-clear-btn').style.display = 'inline-block';
+        document.getElementById('fee-also-transfer-wrap').style.display = 'none';
+        document.getElementById('fee-also-transfer').checked = false;
+        document.getElementById('fee-also-transfer-fields').style.display = 'none';
 
         document.getElementById('fee-req').value = acc.feeRequirement || '';
         document.getElementById('fee-frequency').value = acc.feeFrequency || 'monthly';
@@ -3608,23 +3700,54 @@ function saveMonthlyTransfer() {
       }
 
       function saveFeeEdit() {
-        const acc = accounts.find(a => a.id === currentEditId);
-        if (acc) {
-          acc.feeRequirement = document.getElementById('fee-req').value;
-          acc.feeFrequency = document.getElementById('fee-frequency').value;
-          acc.feeRange = document.getElementById('fee-range').value;
-          acc.notes = document.getElementById('fee-notes').value;
+        const targetId = bvFeeCreating
+          ? document.getElementById('fee-account-select').value
+          : currentEditId;
+        const acc = accounts.find(a => a.id === targetId);
+        if (!acc) {
+          showToast('Please select an account');
+          return;
+        }
+        const reqVal = document.getElementById('fee-req').value.trim();
+        if (bvFeeCreating && !reqVal) {
+          showToast('Enter a fee requirement');
+          document.getElementById('fee-req').focus();
+          return;
+        }
+        acc.feeRequirement = reqVal;
+        acc.feeFrequency = document.getElementById('fee-frequency').value;
+        acc.feeRange = document.getElementById('fee-range').value.trim();
+        acc.notes = document.getElementById('fee-notes').value;
 
-          google.script.run.withSuccessHandler(() => {
-            showToast('Fee requirement updated');
+        const alsoTransfer = bvFeeCreating && document.getElementById('fee-also-transfer').checked;
+        const mtPayload = alsoTransfer ? {
+          description: reqVal,
+          from: document.getElementById('fee-mt-from').value.trim(),
+          to: acc.id,
+          toName: acc.accountName || acc.name || acc.id,
+          amount: parseFloat(document.getElementById('fee-mt-amount').value) || 0,
+          frequency: acc.feeFrequency || 'monthly',
+          range: acc.feeRange || '',
+          category: document.getElementById('fee-mt-category').value || 'Monthly Service Fee'
+        } : null;
+
+        google.script.run.withSuccessHandler(() => {
+          const finish = () => {
+            showToast(alsoTransfer ? 'Fee requirement & transfer saved' : (bvFeeCreating ? 'Fee requirement added' : 'Fee requirement updated'));
             closeFeeEditModal();
             loadData(() => renderPage('fees'));
-          }).updateAccount(acc);
-        }
+          };
+          if (mtPayload) {
+            google.script.run.withSuccessHandler(finish).createMonthlyTransfer(mtPayload);
+          } else {
+            finish();
+          }
+        }).updateAccount(acc);
       }
 
       function closeFeeEditModal() {
         document.getElementById('fee-edit-modal').style.display = 'none';
+        bvFeeCreating = false;
       }
 
       function clearFeeEditRequirement() {

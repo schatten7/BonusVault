@@ -140,6 +140,11 @@
         label: isOpen ? "Hide Details" : "View Details",
         action: () => toggleRowDetails(tr, table, COMPACT_COLS[page], headerLabels),
       });
+    } else if (tr.dataset.bvTransferId) {
+      items.push({
+        label: "View Details",
+        action: () => window.bvOpenTransferDetailsModal(tr.dataset.bvTransferId),
+      });
     }
     if (editBtn) {
       items.push({ label: "Edit", shortcut: tr.onclick ? "Click" : "", action: () => editBtn.click() });
@@ -148,7 +153,13 @@
     }
     if (dupBtn) items.push({ label: "Duplicate", action: () => dupBtn.click() });
     else if (tr.dataset.bvTxnId) items.push({ label: "Duplicate", action: () => window.bvDuplicateTransaction(tr.dataset.bvTxnId) });
-    else if (tr.dataset.bvTransferId) items.push({ label: "Duplicate", action: () => window.bvDuplicateTransfer(tr.dataset.bvTransferId) });
+    else if (tr.dataset.bvTransferId) {
+      items.push({ label: "Duplicate", action: () => window.bvDuplicateTransfer(tr.dataset.bvTransferId) });
+      const linkedAcc = bvFindAccountForTransferId(tr.dataset.bvTransferId);
+      if (linkedAcc) {
+        items.push({ label: "Edit Account", action: () => typeof editAccount === "function" && editAccount(linkedAcc.id) });
+      }
+    }
     if (createBtn) items.push({ label: "Create Account", action: () => createBtn.click() });
     if (delBtn) {
       if (items.length) items.push("---");
@@ -734,7 +745,8 @@
         const td = tr.children[noteIdx];
         if (!td || td.dataset.bvNoteClamped === "1") return;
         const fullText = td.textContent.trim();
-        if (!fullText || fullText === "—" || fullText.length < 75) return;
+        const clampMin = (typeof window !== "undefined" && window.innerWidth < 860) ? 40 : 75;
+        if (!fullText || fullText === "—" || fullText.length < clampMin) return;
         td.dataset.bvNoteClamped = "1";
 
         const rowTitle = (tr.children[0] && tr.children[0].textContent.trim()) || "Note";
@@ -1465,6 +1477,11 @@
     const b = document.getElementById("bv-inbox-count");
     const pendingCount = (items || []).filter((i) => !i.done).length;
     if (b) b.textContent = pendingCount > 0 ? String(pendingCount) : "";
+    const mb = document.getElementById("bv-mobile-inbox-badge");
+    if (mb) {
+      mb.textContent = pendingCount > 0 ? String(pendingCount) : "";
+      mb.classList.toggle("show", pendingCount > 0);
+    }
   }
 
   function refreshInboxBadge() {
@@ -1994,6 +2011,7 @@
     bvCleanupStalePageArtifacts("inbox");
     document.querySelectorAll(".nav-item").forEach((el) => el.classList.toggle("active", el.id === "bv-nav-inbox"));
     bvSyncNavPill();
+    bvSyncMobileNavState("inbox");
     const content = document.getElementById("content");
     if (!content) return;
     const isMobileOffline = !!(window.__bvOfflineApp || window.__bvScriptable);
@@ -2302,6 +2320,10 @@
     if (!body) return;
     const accId = typeof currentEditId !== "undefined" ? currentEditId : null;
     if (!accId) {
+      if (window.__bvOfflineApp || window.__bvScriptable) {
+        const summary = document.getElementById("bv-acc-shots-summary");
+        if (summary) summary.textContent = "No screenshots attached yet";
+      }
       body.innerHTML = `<p class="bv-acc-help" style="margin:0;">Save this account first, then attach or upload screenshots here.</p>`;
       return;
     }
@@ -2397,6 +2419,230 @@
       scroll.appendChild(sec);
     }
   }
+
+  // --- Account Editor "6. Planned Transfers" Section (never touches Fee Tracker) ---
+  function bvFindAccountForTransferId(mtId) {
+    if (!mtId || typeof monthlyTransfers === "undefined" || !Array.isArray(monthlyTransfers)) return null;
+    if (typeof accounts === "undefined" || !Array.isArray(accounts)) return null;
+    const mt = monthlyTransfers.find((t) => t.id === mtId);
+    if (!mt) return null;
+    if (mt.to) {
+      const byTo = accounts.find((a) => a.id === mt.to);
+      if (byTo) return byTo;
+    }
+    if (mt.from) {
+      const byFrom = accounts.find((a) => a.id === mt.from || String(a.accountName || a.name || "").trim().toLowerCase() === String(mt.from).trim().toLowerCase());
+      if (byFrom) return byFrom;
+    }
+    return null;
+  }
+
+  function bvTransfersForAccount(accId) {
+    if (!accId || typeof monthlyTransfers === "undefined" || !Array.isArray(monthlyTransfers)) return [];
+    const acc = (typeof accounts !== "undefined" && Array.isArray(accounts)) ? accounts.find((a) => a.id === accId) : null;
+    const accName = acc ? String(acc.accountName || acc.name || "").trim().toLowerCase() : "";
+    return monthlyTransfers.filter((mt) => {
+      if (!mt) return false;
+      if (mt.to === accId || mt.from === accId) return true;
+      if (accName && mt.from && String(mt.from).trim().toLowerCase() === accName) return true;
+      return false;
+    });
+  }
+
+  function renderAccountEditorTransfers() {
+    const body = document.getElementById("bv-acc-transfers-body");
+    const summary = document.getElementById("bv-acc-transfers-summary");
+    if (!body) return;
+    const accId = typeof currentEditId !== "undefined" ? currentEditId : null;
+    if (!accId) {
+      if (summary) summary.textContent = "No planned transfers linked";
+      body.innerHTML = `<p class="bv-acc-help" style="margin:0;">Save this account first, then add one-time or recurring planned transfers here (separate from Fee Tracker).</p>`;
+      return;
+    }
+    const mine = bvTransfersForAccount(accId);
+    if (summary) {
+      summary.textContent = mine.length
+        ? `${mine.length} planned transfer${mine.length === 1 ? "" : "s"} linked`
+        : "No planned transfers linked";
+    }
+    const headHtml = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+        <span style="font-size:12.5px;color:var(--muted);">One-time or recurring transfers linked to this account. These stay separate from Fee Tracker.</span>
+        <button type="button" class="btn btn-primary" id="bv-acc-add-transfer-btn" style="padding:7px 14px;font-size:12.5px;">+ New Transfer</button>
+      </div>
+    `;
+    if (!mine.length) {
+      body.innerHTML = headHtml + `<p style="color:var(--muted);font-size:13px;margin:6px 0;">No planned transfers linked to this account yet.</p>`;
+    } else {
+      const rowsHtml = mine.map((mt) => {
+        const isDone = !!(mt.satisfied || mt.manuallySatisfied);
+        const deadline = typeof getNextDeadline === "function" ? getNextDeadline(mt) : (mt.exactDate || "—");
+        const freq = mt.frequency || "monthly";
+        return `
+          <div class="bv-acc-transfer-row" data-mt-id="${esc(mt.id)}" style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px;margin-bottom:8px;border-radius:12px;border:1px solid var(--bv-border,#2b2b2b);background:var(--bv-raised,#1a1a1a);cursor:pointer;">
+            <div style="min-width:0;flex:1;">
+              <div style="font-weight:700;font-size:14px;color:var(--text,#f2f2f2);">${esc(mt.description || mt.category || "Planned Transfer")}</div>
+              <div style="font-size:12.5px;color:var(--muted,#9a9a9a);margin-top:2px;">${esc(mt.from || "—")} → ${esc(mt.toName || mt.to || "—")} · ${esc(freq)} · Next: ${esc(deadline)}</div>
+              <div style="font-size:11.5px;margin-top:3px;color:${isDone ? "#22c55e" : "var(--muted,#888)"};">${isDone ? "✓ Satisfied" : "Pending"} · ${esc(mt.category || "Other")}</div>
+            </div>
+            <div style="text-align:right;flex-shrink:0;">
+              <div style="font-weight:800;font-size:15px;color:var(--accent,#00ff9d);">$${esc(mt.amount || 0)}</div>
+              <button type="button" class="btn bv-acc-mt-details-btn" data-mt-id="${esc(mt.id)}" style="margin-top:6px;padding:4px 10px;font-size:11.5px;">Details</button>
+            </div>
+          </div>
+        `;
+      }).join("");
+      body.innerHTML = headHtml + `<div>${rowsHtml}</div>`;
+    }
+    const addBtn = body.querySelector("#bv-acc-add-transfer-btn");
+    if (addBtn) {
+      addBtn.onclick = () => {
+        if (typeof newMonthlyTransfer === "function") newMonthlyTransfer({ toAccountId: accId });
+      };
+    }
+    body.querySelectorAll(".bv-acc-transfer-row").forEach((row) => {
+      row.onclick = (e) => {
+        if (e.target.closest(".bv-acc-mt-details-btn")) return;
+        if (typeof editMonthlyTransfer === "function") editMonthlyTransfer(row.dataset.mtId);
+      };
+    });
+    body.querySelectorAll(".bv-acc-mt-details-btn").forEach((b) => {
+      b.onclick = (e) => {
+        e.stopPropagation();
+        window.bvOpenTransferDetailsModal(b.dataset.mtId);
+      };
+    });
+  }
+
+  function injectAccountTransfersSection() {
+    const modal = document.getElementById("acc-modal");
+    const sidebar = modal && modal.querySelector(".bv-acc-sidebar");
+    const scroll = modal && modal.querySelector("#bv-acc-scroll");
+    if (!sidebar || !scroll) return;
+    if (!sidebar.querySelector('[data-bv-acc-nav="transfers"]')) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "bv-acc-nav-button";
+      btn.dataset.bvAccNav = "transfers";
+      btn.innerHTML = `<span>06</span> Planned Transfers`;
+      btn.onclick = () => typeof window.bvAccOpenSection === "function" && window.bvAccOpenSection("transfers");
+      const note = sidebar.querySelector(".bv-acc-sidebar-note");
+      if (note) sidebar.insertBefore(btn, note);
+      else sidebar.appendChild(btn);
+    }
+    if (!scroll.querySelector('[data-bv-acc-section="transfers"]')) {
+      const sec = document.createElement("section");
+      sec.className = "bv-acc-section";
+      sec.dataset.bvAccSection = "transfers";
+      sec.dataset.open = "false";
+      sec.innerHTML = `
+        <button type="button" class="bv-acc-section-head" aria-expanded="false" onclick="bvAccOpenSection('transfers')">
+          <span><span class="bv-acc-section-name">6. Planned Transfers</span><span class="bv-acc-section-summary" id="bv-acc-transfers-summary">No planned transfers linked</span></span><span class="bv-acc-section-chevron">⌄</span>
+        </button>
+        <div class="bv-acc-section-body" id="bv-acc-transfers-body"></div>
+      `;
+      scroll.appendChild(sec);
+    }
+  }
+
+  window.bvOnTransferSaved = function () {
+    if (typeof loadData === "function") {
+      loadData(() => {
+        const accModal = document.getElementById("acc-modal");
+        if (accModal && accModal.style.display === "flex") renderAccountEditorTransfers();
+      });
+    }
+  };
+
+  window.bvOpenTransferDetailsModal = function (id) {
+    const mt = (typeof monthlyTransfers !== "undefined" && Array.isArray(monthlyTransfers))
+      ? monthlyTransfers.find((t) => t.id === id)
+      : null;
+    if (!mt) return;
+    const existing = document.getElementById("bv-transfer-details-modal");
+    if (existing) existing.remove();
+    const isManual = !!(mt.manuallySatisfied && mt.satisfied);
+    const statusText = isManual
+      ? `Manually satisfied (${mt.satisfiedDate || "N/A"})`
+      : (mt.satisfied ? `Automatically satisfied (${mt.satisfiedDate || "N/A"})` : "Pending");
+    const freq = mt.frequency || "monthly";
+    const schedule = freq === "once"
+      ? (mt.exactDate || "No date set")
+      : (freq === "custom" ? ((mt.customDates || []).join(", ") || "No dates set") : (mt.range || "Not specified"));
+    const nextDeadline = typeof getNextDeadline === "function" ? getNextDeadline(mt) : "—";
+
+    const wrap = document.createElement("div");
+    wrap.id = "bv-transfer-details-modal";
+    wrap.className = "bv-note-modal-backdrop";
+    wrap.style.zIndex = "12500";
+    wrap.innerHTML = `
+      <div class="bv-note-modal-card" style="width:min(520px,92vw);">
+        <div class="bv-note-modal-head">
+          <h3>${esc(mt.description || "Planned Transfer Details")}</h3>
+          <button type="button" class="bv-acc-close" aria-label="Close">×</button>
+        </div>
+        <div class="bv-note-modal-body" style="display:flex;flex-direction:column;gap:12px;font-size:13.5px;">
+          <div><span style="color:var(--muted);font-size:11.5px;text-transform:uppercase;letter-spacing:.05em;">Description</span><div style="margin-top:3px;color:var(--text);white-space:pre-wrap;">${esc(mt.description || "No description provided")}</div></div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+            <div><span style="color:var(--muted);font-size:11.5px;text-transform:uppercase;letter-spacing:.05em;">Amount</span><div style="margin-top:3px;font-weight:800;font-size:16px;color:var(--accent);">$${esc(mt.amount || 0)}</div></div>
+            <div><span style="color:var(--muted);font-size:11.5px;text-transform:uppercase;letter-spacing:.05em;">Category</span><div style="margin-top:3px;">${esc(mt.category || "Other")}</div></div>
+            <div><span style="color:var(--muted);font-size:11.5px;text-transform:uppercase;letter-spacing:.05em;">From</span><div style="margin-top:3px;">${esc(mt.from || "—")}</div></div>
+            <div><span style="color:var(--muted);font-size:11.5px;text-transform:uppercase;letter-spacing:.05em;">To</span><div style="margin-top:3px;">${esc(mt.toName || mt.to || "—")}</div></div>
+            <div><span style="color:var(--muted);font-size:11.5px;text-transform:uppercase;letter-spacing:.05em;">Frequency</span><div style="margin-top:3px;text-transform:capitalize;">${esc(freq)}</div></div>
+            <div><span style="color:var(--muted);font-size:11.5px;text-transform:uppercase;letter-spacing:.05em;">Schedule</span><div style="margin-top:3px;">${esc(schedule)}</div></div>
+            <div><span style="color:var(--muted);font-size:11.5px;text-transform:uppercase;letter-spacing:.05em;">Next Deadline</span><div style="margin-top:3px;">${esc(nextDeadline)}</div></div>
+            <div><span style="color:var(--muted);font-size:11.5px;text-transform:uppercase;letter-spacing:.05em;">Status</span><div style="margin-top:3px;">${esc(statusText)}</div></div>
+          </div>
+        </div>
+        <div class="bv-note-modal-foot" style="justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn" id="bv-td-delete" style="color:#ff6b6b;border-color:#5a2323;">Delete</button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            ${bvFindAccountForTransferId(mt.id) ? `<button type="button" class="btn" id="bv-td-edit-acc">Edit Account</button>` : ""}
+            <button type="button" class="btn" id="bv-td-dup">Duplicate</button>
+            <button type="button" class="btn btn-primary" id="bv-td-edit">Edit</button>
+          </div>
+        </div>
+      </div>
+    `;
+    const close = () => wrap.remove();
+    wrap.onclick = (e) => { if (e.target === wrap) close(); };
+    wrap.querySelector(".bv-acc-close").onclick = close;
+    const editAccBtn = wrap.querySelector("#bv-td-edit-acc");
+    if (editAccBtn) {
+      editAccBtn.onclick = () => {
+        const linked = bvFindAccountForTransferId(mt.id);
+        close();
+        if (linked && typeof editAccount === "function") editAccount(linked.id);
+      };
+    }
+    wrap.querySelector("#bv-td-edit").onclick = () => {
+      close();
+      if (typeof editMonthlyTransfer === "function") editMonthlyTransfer(mt.id);
+    };
+    wrap.querySelector("#bv-td-dup").onclick = () => {
+      close();
+      if (typeof window.bvDuplicateTransfer === "function") window.bvDuplicateTransfer(mt.id);
+    };
+    wrap.querySelector("#bv-td-delete").onclick = () => {
+      close();
+      window.bvConfirmModal(
+        "Delete Planned Transfer?",
+        `Delete "${mt.description || mt.category || "this transfer"}"?`,
+        () => {
+          google.script.run.withSuccessHandler(() => {
+            if (typeof showToast === "function") showToast("Transfer deleted");
+            window.bvOnTransferSaved();
+            if (typeof activePage === "function" && activePage() === "transfers" && typeof loadData === "function") {
+              loadData(() => renderPage("transfers"));
+            }
+          }).deleteMonthlyTransfer(mt.id);
+        },
+        null,
+        { okLabel: "Delete", danger: true }
+      );
+    };
+    document.body.appendChild(wrap);
+  };
 
   // Global ⌘V paste support anywhere inside Media & Inbox (or when pasting an image outside inputs)
   document.addEventListener("paste", (e) => {
@@ -2779,6 +3025,8 @@
         () => {
           const sel = document.getElementById("bv-profile-select");
           if (sel && bvProfilesCache) sel.value = bvProfilesCache.activeProfile;
+          const msel = document.getElementById("bv-mobile-profile-sel");
+          if (msel && bvProfilesCache) msel.value = bvProfilesCache.activeProfile;
         },
         { okLabel: "Switch Profile" }
       );
@@ -2790,6 +3038,7 @@
   function bvRenderProfileSidebar(meta) {
     if (!meta || !Array.isArray(meta.profiles)) return;
     bvProfilesCache = meta;
+    bvSyncMobileProfileSelect(meta);
     const sidebar = document.querySelector(".sidebar");
     if (!sidebar) return;
     let wrap = document.getElementById("bv-profile-sidebar");
@@ -2970,6 +3219,10 @@
   }
 
   function injectCalendarSettings() {
+    if (window.__bvOfflineApp || window.__bvScriptable) {
+      injectMobileDesktopOnlyNotice();
+      return;
+    }
     if (activePage() !== "settings") return;
     const connCard = document.querySelector(".bv-settings-connection");
     if (!connCard || document.getElementById("bv-calendar-card")) return;
@@ -3829,6 +4082,228 @@
     syncUI();
   }
 
+  // ============================================================================
+  // Responsive Mobile Navigation (Top Bar + 5-Tab Bar + More Sheet + 1-Row Footer)
+  // ============================================================================
+  const BV_MOBILE_PRIMARY_TABS = [
+    { key: "dashboard", label: "Dashboard", icon: "🏠" },
+    { key: "accounts", label: "Accounts", icon: "🏦" },
+    { key: "planning", label: "Planning", icon: "📋" },
+    { key: "taxes", label: "Taxes", icon: "🧾" },
+  ];
+  const BV_MOBILE_MORE_ITEMS = [
+    { key: "transactions", label: "Transactions", icon: "💸", advanced: true },
+    { key: "fees", label: "Fee Tracker", icon: "📅", advanced: true },
+    { key: "transfers", label: "Planned Transfers", icon: "🔄", advanced: true },
+    { key: "expected-bonuses", label: "Expected Bonuses", icon: "🎯", advanced: true },
+    { key: "reeligibility", label: "History & Re-elig.", icon: "📖", advanced: true },
+    { key: "inbox", label: "Media & Inbox", icon: "📥", isInbox: true },
+    { key: "settings", label: "Settings", icon: "⚙️" },
+    { key: "__new_profile__", label: "New Profile", icon: "➕", isAction: true },
+  ];
+
+  function bvCurrentMobileKey() {
+    if (typeof bvInboxOpen !== "undefined" && bvInboxOpen) return "inbox";
+    return activePage();
+  }
+
+  function bvSyncMobileProfileSelect(meta) {
+    const sel = document.getElementById("bv-mobile-profile-sel");
+    if (!sel || !meta || !Array.isArray(meta.profiles)) return;
+    const sig = meta.activeProfile + "|" + meta.profiles.map((p) => p.id + ":" + p.name).join(",");
+    if (sel.dataset.sig !== sig) {
+      sel.dataset.sig = sig;
+      sel.innerHTML = meta.profiles.map((p) => {
+        const s = p.id === meta.activeProfile ? " selected" : "";
+        return `<option value="${esc(p.id)}"${s}>${esc(p.name)}</option>`;
+      }).join("");
+    } else if (sel.value !== meta.activeProfile) {
+      sel.value = meta.activeProfile;
+    }
+    sel.onchange = (e) => {
+      const pid = e.target.value;
+      const p = meta.profiles.find((x) => x.id === pid);
+      if (pid === meta.activeProfile) return;
+      bvSwitchProfileSafe(pid, p ? p.name : pid);
+    };
+  }
+
+  function bvSetMoreDrawerOpen(open) {
+    const ov = document.getElementById("bv-more-overlay");
+    if (!ov) return;
+    ov.classList.toggle("open", !!open);
+  }
+
+  function bvMobileNavigate(item) {
+    bvSetMoreDrawerOpen(false);
+    if (!item) return;
+    if (item.key === "__new_profile__") {
+      window.bvPromptModal("New Profile", "Profile name (e.g. Partner, Business):", "", (name) => {
+        if (!name || !name.trim()) return;
+        google.script.run.withSuccessHandler((res) => {
+          if (res && res.profile) {
+            bvRenderProfileSidebar(res);
+            window.bvConfirmModal(
+              "Profile Created",
+              "Profile \"" + res.profile.name + "\" created!\nSwitch to it now?",
+              () => bvSwitchProfileSafe(res.profile.id, res.profile.name),
+              null,
+              { okLabel: "Switch Now", cancelLabel: "Stay Here" }
+            );
+          }
+        }).withFailureHandler((err) => {
+          if (typeof showToast === "function") showToast("Create failed: " + (err.message || err));
+        }).bvProfileCreate(name.trim());
+      });
+      return;
+    }
+    if (item.isInbox) {
+      openInboxPage();
+      window.scrollTo({ top: 0, behavior: "auto" });
+      return;
+    }
+    if (typeof navigate === "function") {
+      bvInboxOpen = false;
+      navigate(item.key, item.advanced ? { allowAdvanced: true } : undefined);
+      bvSyncMobileNavState(item.key);
+      window.scrollTo({ top: 0, behavior: "auto" });
+    }
+  }
+
+  function bvSyncMobileNavState(explicitKey) {
+    const key = explicitKey || bvCurrentMobileKey();
+    const isPrimary = BV_MOBILE_PRIMARY_TABS.some((t) => t.key === key);
+    const isMore = BV_MOBILE_MORE_ITEMS.some((t) => !t.isAction && t.key === key && t.key !== "settings");
+    document.querySelectorAll("#bv-bottom-tabs .bv-btab").forEach((btn) => {
+      const bk = btn.dataset.bvMtab;
+      if (bk === "__more__") btn.classList.toggle("active", !isPrimary && (isMore || key === "settings"));
+      else btn.classList.toggle("active", bk === key);
+    });
+    document.querySelectorAll("#bv-more-overlay .bv-more-item").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.bvMkey === key);
+    });
+    const setBtn = document.getElementById("bv-mobile-settings-btn");
+    if (setBtn) setBtn.classList.toggle("active", key === "settings");
+    const brand = document.getElementById("bv-mobile-brand");
+    const logo = document.getElementById("bv-website-logo");
+    if (brand && logo && logo.textContent.trim()) {
+      brand.textContent = logo.textContent.trim();
+    }
+    if (document.body) {
+      document.body.classList.toggle("bv-scriptable", !!window.__bvScriptable);
+    }
+  }
+
+  function bvEnsureMobileChrome() {
+    if (!document.body) return;
+    if (document.body) document.body.classList.toggle("bv-scriptable", !!window.__bvScriptable);
+
+    if (!document.getElementById("bv-mobile-topbar")) {
+      const bar = document.createElement("header");
+      bar.id = "bv-mobile-topbar";
+      const brandName = (document.getElementById("bv-website-logo") || {}).textContent || "BonusVault";
+      bar.innerHTML = `
+        <div id="bv-mobile-brand" role="button" tabindex="0" aria-label="Go to Dashboard">${esc(brandName.trim() || "BonusVault")}</div>
+        <div id="bv-mobile-right">
+          <select id="bv-mobile-profile-sel" aria-label="Switch BonusVault profile"></select>
+          <button type="button" id="bv-mobile-settings-btn" aria-label="Settings" title="Settings">⚙️</button>
+        </div>
+      `;
+      bar.querySelector("#bv-mobile-brand").onclick = () => bvMobileNavigate({ key: "dashboard" });
+      bar.querySelector("#bv-mobile-settings-btn").onclick = () => bvMobileNavigate({ key: "settings" });
+      document.body.insertBefore(bar, document.body.firstChild);
+    }
+
+    if (!document.getElementById("bv-bottom-tabs")) {
+      const tabs = document.createElement("nav");
+      tabs.id = "bv-bottom-tabs";
+      tabs.setAttribute("aria-label", "Primary navigation");
+      BV_MOBILE_PRIMARY_TABS.forEach((t) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "bv-btab";
+        b.dataset.bvMtab = t.key;
+        b.innerHTML = `<span class="bv-btab-ico" aria-hidden="true">${t.icon}</span><span>${esc(t.label)}</span>`;
+        b.onclick = () => bvMobileNavigate(t);
+        tabs.appendChild(b);
+      });
+      const moreBtn = document.createElement("button");
+      moreBtn.type = "button";
+      moreBtn.className = "bv-btab";
+      moreBtn.dataset.bvMtab = "__more__";
+      moreBtn.innerHTML = `<span class="bv-btab-ico" aria-hidden="true">☰</span><span>More</span>`;
+      moreBtn.onclick = () => bvSetMoreDrawerOpen(true);
+      tabs.appendChild(moreBtn);
+      document.body.appendChild(tabs);
+    }
+
+    if (!document.getElementById("bv-more-overlay")) {
+      const ov = document.createElement("div");
+      ov.id = "bv-more-overlay";
+      ov.setAttribute("role", "dialog");
+      ov.setAttribute("aria-modal", "true");
+      ov.setAttribute("aria-label", "More pages");
+      ov.innerHTML = `
+        <div id="bv-more-sheet">
+          <div class="bv-more-head">
+            <h3 class="bv-more-title">All Pages</h3>
+            <button type="button" class="bv-more-close" aria-label="Close menu">×</button>
+          </div>
+          <div class="bv-more-grid"></div>
+        </div>
+      `;
+      const grid = ov.querySelector(".bv-more-grid");
+      BV_MOBILE_MORE_ITEMS.forEach((it) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "bv-more-item";
+        b.dataset.bvMkey = it.key;
+        b.innerHTML = `<span aria-hidden="true">${it.icon}</span><span>${esc(it.label)}</span>${it.isInbox ? `<span id="bv-mobile-inbox-badge" class="bv-more-badge"></span>` : ""}`;
+        b.onclick = () => bvMobileNavigate(it);
+        grid.appendChild(b);
+      });
+      ov.querySelector(".bv-more-close").onclick = () => bvSetMoreDrawerOpen(false);
+      ov.onclick = (e) => { if (e.target === ov) bvSetMoreDrawerOpen(false); };
+      document.body.appendChild(ov);
+    }
+
+    if (bvProfilesCache) bvSyncMobileProfileSelect(bvProfilesCache);
+    if (Array.isArray(bvInboxItems)) updateInboxBadge(bvInboxItems);
+    bvSyncMobileNavState();
+  }
+
+  function bvEnsureAccFooterMoreBtn() {
+    const actions = document.querySelector("#acc-modal .bv-acc-footer-actions");
+    if (!actions || document.getElementById("bv-acc-more-btn")) return;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.id = "bv-acc-more-btn";
+    btn.setAttribute("aria-label", "More account actions");
+    btn.textContent = "⋯";
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      const rect = btn.getBoundingClientRect();
+      const items = [];
+      const nextBtn = document.getElementById("bv-acc-next");
+      if (nextBtn && nextBtn.textContent.trim()) {
+        items.push({ label: nextBtn.textContent.trim(), action: () => nextBtn.click() });
+      }
+      const incBtn = document.getElementById("bv-acc-view-income");
+      if (incBtn && getComputedStyle(incBtn).display !== "none" && incBtn.style.display !== "none") {
+        items.push({ label: incBtn.textContent.trim() || "View Income Event", action: () => incBtn.click() });
+      }
+      const delBtn = document.getElementById("modal-delete-btn");
+      if (delBtn && delBtn.style.display !== "none") {
+        if (items.length) items.push("---");
+        items.push({ label: delBtn.textContent.trim() || "Delete", danger: true, action: () => delBtn.click() });
+      }
+      if (!items.length) return;
+      showCtxMenu(rect.left, Math.max(12, rect.top - 10), items, btn);
+    };
+    actions.insertBefore(btn, actions.firstChild);
+  }
+  window.__bvSyncMobileNavState = bvSyncMobileNavState;
+
   function runEnhancements() {
     if (bvIsRunning) return;
     bvIsRunning = true;
@@ -3846,6 +4321,8 @@
       bvCleanupStalePageArtifacts(page);
 
       loadCardScale();
+      bvEnsureMobileChrome();
+      bvEnsureAccFooterMoreBtn();
       injectSidebarSearch();
       injectInboxNav();
       buildCmdk();
@@ -3886,8 +4363,9 @@
           return [
             { label: "Edit Requirement", shortcut: "Click", action: () => typeof editFeeRequirement === "function" && editFeeRequirement(acc.id) },
             { label: isSat ? "Mark Pending" : "Mark Satisfied", action: () => typeof toggleFeeSatisfaction === "function" && toggleFeeSatisfaction(acc.id, !isSat) },
+            { label: "Edit Account", action: () => typeof editAccount === "function" && editAccount(acc.id) },
+            { label: "+ New Planned Transfer", action: () => typeof newMonthlyTransfer === "function" && newMonthlyTransfer({ toAccountId: acc.id }) },
             { label: "Duplicate Account", action: () => window.bvDuplicateAccount(acc.id) },
-            { label: "Open Full Account", action: () => typeof editAccount === "function" && editAccount(acc.id) },
             "---",
             {
               label: "Clear Requirement",
@@ -3977,10 +4455,42 @@
   }
 
   // --- Allow multiple guided-editor sections to stay open simultaneously ---
+  function injectMobileDesktopOnlyNotice() {
+    if (!(window.__bvOfflineApp || window.__bvScriptable)) return;
+    if (activePage() !== "settings") return;
+    const shell = document.querySelector(".bv-settings-shell");
+    if (!shell) return;
+    const excelCard = shell.querySelector(".bv-settings-connection");
+    if (excelCard) excelCard.style.display = "none";
+    const calCard = document.getElementById("bv-calendar-card");
+    if (calCard) calCard.style.display = "none";
+    const updCard = document.getElementById("bv-updates-card");
+    if (updCard) updCard.style.display = "none";
+    if (!document.getElementById("bv-mobile-desktop-only-card")) {
+      const card = document.createElement("div");
+      card.id = "bv-mobile-desktop-only-card";
+      card.className = "bv-settings-card";
+      card.innerHTML = `
+        <div class="bv-settings-card-header">
+          <div class="bv-settings-card-icon">💻</div>
+          <div>
+            <h3>Desktop-Only Settings</h3>
+            <p class="bv-muted">Calendar sync, Excel workbooks (.xlsx), and App Updates are managed on your computer and stay automatically synced to iCloud.</p>
+          </div>
+        </div>
+      `;
+      if (excelCard && excelCard.nextSibling) shell.insertBefore(card, excelCard.nextSibling);
+      else shell.appendChild(card);
+    }
+  }
+
   function bvWrapMultiOpenSections() {
     if (typeof window.bvAccOpenSection === "function" && !window.bvAccOpenSection.__bvMultiWrapped) {
       const wrapped = function (key) {
-        const allSecs = typeof BV_ACC_SECTIONS !== "undefined" ? (BV_ACC_SECTIONS.includes("screenshots") ? BV_ACC_SECTIONS : BV_ACC_SECTIONS.concat(["screenshots"])) : ["screenshots"];
+        const baseSecs = typeof BV_ACC_SECTIONS !== "undefined" ? BV_ACC_SECTIONS.slice() : ["basics", "requirements", "closing", "details"];
+        if (!baseSecs.includes("screenshots")) baseSecs.push("screenshots");
+        if (!baseSecs.includes("transfers")) baseSecs.push("transfers");
+        const allSecs = baseSecs;
         if (!allSecs.includes(key)) return;
         const target = document.querySelector(`[data-bv-acc-section="${key}"]`);
         if (!target) return;
@@ -4009,6 +4519,7 @@
         const toggleBtn = document.getElementById("bv-acc-expand-all");
         if (toggleBtn) toggleBtn.textContent = allOpen ? "Collapse all" : "Expand all";
         if (key === "screenshots" && nextOpen) renderAccountEditorScreenshots();
+        if (key === "transfers" && nextOpen) renderAccountEditorTransfers();
         if (nextOpen && !clickedHead) {
           target.scrollIntoView({ behavior: "smooth", block: "nearest" });
         }
@@ -4023,6 +4534,8 @@
         try {
           injectAccountScreenshotsSection();
           renderAccountEditorScreenshots();
+          injectAccountTransfersSection();
+          renderAccountEditorTransfers();
         } catch (_) {}
         return res;
       };
@@ -4036,6 +4549,8 @@
         try {
           injectAccountScreenshotsSection();
           renderAccountEditorScreenshots();
+          injectAccountTransfersSection();
+          renderAccountEditorTransfers();
         } catch (_) {}
         return res;
       };
@@ -4123,23 +4638,34 @@
     if (patch.order) bvDashLayout.order = patch.order.slice();
     if (patch.collapsed) bvDashLayout.collapsed = Object.assign({}, bvDashLayout.collapsed, patch.collapsed);
     try { localStorage.setItem("bv_dash_order_v1", JSON.stringify(bvDashLayout.order)); } catch (_) {}
+    try { localStorage.setItem("bv_dash_collapsed_v1", JSON.stringify(bvDashLayout.collapsed)); } catch (_) {}
     if (typeof google !== "undefined" && google.script && google.script.run) {
       google.script.run.bvSaveDashboardLayout(patch);
     }
   }
 
   function bvLoadDashLayout() {
-    if (bvDashLayoutLoaded || window.__bvOfflineApp || window.__bvScriptable) return;
+    if (bvDashLayoutLoaded) return;
     bvDashLayoutLoaded = true;
+    const isNarrow = typeof window !== "undefined" && window.innerWidth < 860;
+    let hasSavedOrder = false;
     try {
       const cached = JSON.parse(localStorage.getItem("bv_dash_order_v1") || "null");
       if (Array.isArray(cached) && cached.length) {
         const clean = cached.filter((k) => BV_DASH_DEFAULT_ORDER.includes(k));
         BV_DASH_DEFAULT_ORDER.forEach((k) => { if (!clean.includes(k)) clean.push(k); });
         bvDashLayout.order = clean;
+        hasSavedOrder = true;
+      }
+      const cachedCol = JSON.parse(localStorage.getItem("bv_dash_collapsed_v1") || "null");
+      if (cachedCol && typeof cachedCol === "object") {
+        bvDashLayout.collapsed = Object.assign({}, bvDashLayout.collapsed, cachedCol);
       }
     } catch (_) {}
-    if (typeof google !== "undefined" && google.script && google.script.run) {
+    if (!hasSavedOrder && isNarrow) {
+      bvDashLayout.order = ["interventions", "bonuses", "accounts"];
+    }
+    if (!window.__bvOfflineApp && !window.__bvScriptable && typeof google !== "undefined" && google.script && google.script.run) {
       google.script.run.withSuccessHandler((res) => {
         if (!res) return;
         if (Array.isArray(res.order)) bvDashLayout.order = res.order.slice();
@@ -4166,9 +4692,9 @@
   }
 
   function bvResetDashboardLayout() {
-    if (window.__bvOfflineApp || window.__bvScriptable) return;
+    const isNarrow = typeof window !== "undefined" && window.innerWidth < 860;
     bvSaveDashLayout({
-      order: BV_DASH_DEFAULT_ORDER.slice(),
+      order: isNarrow ? ["interventions", "bonuses", "accounts"] : BV_DASH_DEFAULT_ORDER.slice(),
       collapsed: { accounts: false, bonuses: false, interventions: false },
     });
     bvApplyDashLayoutToDom();
@@ -4384,7 +4910,6 @@
   }
 
   function enhanceDashboardClickGUI() {
-    if (window.__bvOfflineApp || window.__bvScriptable) return;
     if (activePage() !== "dashboard") return;
     const content = document.getElementById("content");
     if (!content) return;
@@ -4918,6 +5443,10 @@
   }
 
   function injectUpdatesSettings() {
+    if (window.__bvOfflineApp || window.__bvScriptable) {
+      injectMobileDesktopOnlyNotice();
+      return;
+    }
     if (activePage() !== "settings") return;
     if (document.getElementById("bv-updates-card")) return;
     const shell = document.querySelector(".bv-settings-shell");
@@ -5094,6 +5623,7 @@
     try { injectStorageFoldersSettings(); } catch (_) {}
     try { injectSyncSettings(); } catch (_) {}
     try { injectCalendarSettings(); } catch (_) {}
+    try { injectMobileDesktopOnlyNotice(); } catch (_) {}
     try { injectNotifierSettings(); } catch (_) {}
     try { injectUpdatesSettings(); } catch (_) {}
     try { injectProfilesSettings(); } catch (_) {}
@@ -5216,6 +5746,20 @@
       bvRshiftSolo = false;
     }
     if (e.key === "Escape") {
+      const tdModal = document.getElementById("bv-transfer-details-modal");
+      if (tdModal) {
+        e.preventDefault();
+        e.stopPropagation();
+        tdModal.remove();
+        return;
+      }
+      const moreOv = document.getElementById("bv-more-overlay");
+      if (moreOv && moreOv.classList.contains("open")) {
+        e.preventDefault();
+        e.stopPropagation();
+        bvSetMoreDrawerOpen(false);
+        return;
+      }
       if (document.getElementById("bv-settings-overlay")) {
         e.preventDefault();
         e.stopPropagation();
